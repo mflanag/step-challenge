@@ -1,0 +1,59 @@
+// Live store backed by Supabase. Everyone sees the same leaderboard; row-level security means
+// you can only write your own entries.
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+let uid = null, cid = null;
+
+async function myChallenge() {
+  const { data, error } = await sb.from('members').select('name, challenges(id, name, code)').eq('user_id', uid).limit(1);
+  if (error) throw error;
+  return data && data[0] ? { challenge: data[0].challenges, name: data[0].name } : { challenge: null };
+}
+const check = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
+
+export const store = {
+  mode: 'live',
+  needsAuth: true,
+  async init() {
+    const { data } = await sb.auth.getSession();
+    if (!data.session) return { signedOut: true };
+    uid = data.session.user.id;
+    const r = await myChallenge(); cid = r.challenge?.id ?? null; return r;
+  },
+  async signIn(email, password, create) {
+    const res = create ? await sb.auth.signUp({ email, password }) : await sb.auth.signInWithPassword({ email, password });
+    if (res.error) throw new Error(res.error.message);
+    if (!res.data.session) throw new Error('Check your email to confirm the account, then sign in.');
+    return this.init();
+  },
+  async createChallenge(name, displayName) {
+    const row = check(await sb.rpc('create_challenge', { p_name: name, p_display_name: displayName }));
+    cid = row.id; return row;
+  },
+  async joinChallenge(code, displayName) {
+    const row = check(await sb.rpc('join_challenge', { p_code: code.trim().toUpperCase(), p_display_name: displayName }));
+    cid = row.id; return row;
+  },
+  async getDaily(from, to) {
+    const rows = check(await sb.from('daily_entries').select('*').eq('challenge_id', cid).eq('user_id', uid).gte('day', from).lte('day', to));
+    return Object.fromEntries(rows.map(r => [r.day, r]));
+  },
+  async setDaily(day, f) {
+    check(await sb.from('daily_entries').upsert({ challenge_id: cid, user_id: uid, day, workout: !!f.workout, reading: !!f.reading, water: !!f.water, meditation: !!f.meditation }));
+  },
+  async getWeekly() {
+    const rows = check(await sb.from('weekly_steps').select('*').eq('challenge_id', cid).eq('user_id', uid));
+    return Object.fromEntries(rows.map(r => [r.week_start, r.steps]));
+  },
+  async setWeekly(week, steps) {
+    if (steps == null) check(await sb.from('weekly_steps').delete().eq('challenge_id', cid).eq('user_id', uid).eq('week_start', week));
+    else check(await sb.from('weekly_steps').upsert({ challenge_id: cid, user_id: uid, week_start: week, steps }));
+  },
+  async leaderboard() {
+    const rows = check(await sb.rpc('leaderboard', { p_challenge: cid }));
+    return rows.map(r => ({ ...r, is_me: r.user_id === uid }));
+  },
+  async leave() { await sb.auth.signOut(); uid = cid = null; },
+};
