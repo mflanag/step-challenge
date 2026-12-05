@@ -93,3 +93,8 @@ language sql security definer stable set search_path = public as $$
   where m.challenge_id = p_challenge and is_member(p_challenge)
   order by 6 desc, m.name;
 $$;
+
+grant usage on schema public to anon, authenticated;
+
+grant select on public.challenges, public.members to authenticated;
+grant select, insert, update, delete on public.daily_entries, public.weekly_steps to authenticated;Friends Step
