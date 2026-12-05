@@ -21,7 +21,7 @@ const ICON = {
   me: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg>',
 };
 
-const S = { draft: {}, tab: 'today', day: today(), user: null, challenge: null, daily: {}, weekly: {}, board: null, mode: 'join', err: '', loading: false };
+const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', draft: {}, tab: 'today', day: today(), user: null, challenge: null, daily: {}, weekly: {}, board: null, mode: 'join', err: '', loading: false };
 
 function toast(msg) {
   document.querySelector('.toast')?.remove();
@@ -51,13 +51,16 @@ async function loadAll() {
 
 // ---------- views ----------
 function viewAuth() {
-  return `<div class="hero"><h1>Step Challenge</h1><p class="muted">Sign in to share a leaderboard with your friends.</p></div>
-  <main style="padding-top:0"><form id="authForm" class="card">
+  const up = (S.authMode || (S.invite ? 'up' : 'in')) === 'up';
+  return `<div class="hero"><h1>Step Challenge</h1><p class="muted">${up ? (S.invite ? 'You have been invited. Create your account to join.' : 'Accounts are invite-only. Enter the invite code a friend sent you.') : 'Sign in to see the leaderboard.'}</p></div>
+  <main style="padding-top:0"><form id="authForm" class="card" data-up="${up}">
+    ${up ? `<label for="inv">Invite code</label><input id="inv" type="text" maxlength="40" autocapitalize="characters" value="${esc(S.invite)}" required data-testid="input-invite">
+    <label for="nm">Your name</label><input id="nm" type="text" maxlength="24" autocomplete="given-name" value="${esc(S.pendingName)}" required data-testid="input-signup-name">` : ''}
     <label for="em">Email</label><input id="em" type="email" autocomplete="email" required>
-    <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" minlength="6" required>
+    <label for="pw">Password</label><input id="pw" type="password" autocomplete="${up ? 'new-password' : 'current-password'}" minlength="6" required>
     ${S.err ? `<div class="err" role="alert">${esc(S.err)}</div>` : ''}
-    <button class="btn" data-testid="btn-signin" data-create="0">Sign in</button>
-    <button class="btn alt" type="button" id="signup" data-testid="btn-signup">Create account</button>
+    <button class="btn" data-testid="btn-auth-submit">${up ? 'Create account' : 'Sign in'}</button>
+    <button class="btn alt" type="button" id="switchMode" data-testid="btn-auth-switch">${up ? 'I already have an account' : 'I have an invite code'}</button>
   </form></main>`;
 }
 function viewJoin() {
@@ -68,9 +71,9 @@ function viewJoin() {
     <button data-mode="join" aria-pressed="${!create}" data-testid="seg-join">Join</button>
     <button data-mode="create" aria-pressed="${create}" data-testid="seg-create">Create</button></div>
   <form id="joinForm" class="card">
-    <label for="dn">Your name</label><input id="dn" type="text" maxlength="24" autocomplete="given-name" required data-testid="input-name">
+    <label for="dn">Your name</label><input id="dn" type="text" maxlength="24" autocomplete="given-name" value="${esc(S.pendingName)}" required data-testid="input-name">
     ${create ? `<label for="cn">Challenge name</label><input id="cn" type="text" maxlength="40" value="Friends Step Challenge" required>`
-             : `<label for="cc">Invite code</label><input id="cc" type="text" maxlength="12" autocapitalize="characters" ${live ? 'required' : 'placeholder="Any code works in demo"'} data-testid="input-code">`}
+             : `<label for="cc">Invite code</label><input id="cc" type="text" maxlength="12" autocapitalize="characters" value="${esc(S.invite)}" ${live ? 'required' : 'placeholder="Any code works in demo"'} data-testid="input-code">`}
     ${S.err ? `<div class="err" role="alert">${esc(S.err)}</div>` : ''}
     <button class="btn" data-testid="btn-continue">${create ? 'Create challenge' : 'Join challenge'}</button>
   </form>${live ? '<button class="btn alt" id="signout">Sign out</button>' : ''}</main>`;
@@ -140,8 +143,8 @@ function viewMe() {
   const rem = prefs.get('remind', { on: false, time: '20:30' });
   const perm = 'Notification' in window ? Notification.permission : 'unsupported';
   return `<div class="card"><h2>${esc(S.user)}</h2><span class="muted">${esc(S.challenge.name)}</span>
-    <label>Invite code for friends</label><div class="code" data-testid="invite-code">${esc(S.challenge.code)}</div>
-    <button class="btn alt" id="copy">Copy code</button></div>
+    <label>Invite code (share the link below)</label><div class="code" data-testid="invite-code">${esc(S.challenge.code)}</div>
+    <button class="btn alt" id="copy">Copy invite link</button></div>
   <div class="card"><h2>Daily reminder</h2>
     <div class="toggle"><span>Remind me to log my day</span><input type="checkbox" class="sw" id="remOn" ${rem.on ? 'checked' : ''} aria-label="Daily reminder" data-testid="toggle-reminder"></div>
     <label for="remTime">Time</label><input type="time" id="remTime" value="${rem.time}">
@@ -173,10 +176,12 @@ function myTotal() {
 
 // ---------- bindings ----------
 function bindAuth() {
-  const form = document.getElementById('authForm'); let create = false;
-  document.getElementById('signup').onclick = () => { create = true; form.requestSubmit(); };
-  form.onsubmit = e => { e.preventDefault(); const c = create; create = false;
-    guard(async () => { const r = await store.signIn(form.em.value, form.pw.value, c);
+  const form = document.getElementById('authForm'); const up = form.dataset.up === 'true';
+  document.getElementById('switchMode').onclick = () => { S.authMode = up ? 'in' : 'up'; S.err = ''; render(); };
+  form.onsubmit = e => { e.preventDefault();
+    const code = up ? form.inv.value.trim().toUpperCase() : ''; const name = up ? form.nm.value.trim() : '';
+    if (up) { S.invite = code; S.pendingName = name; }
+    guard(async () => { const r = await store.signIn(form.em.value, form.pw.value, up, code, name);
       if (!r.challenge) S.stage = 'join'; else { S.challenge = r.challenge; S.user = r.name; S.stage = 'app'; await loadAll(); } }); };
 }
 function bindJoin() {
@@ -215,7 +220,7 @@ function bindApp() {
       save(); render(); toast(e.target.checked ? 'Reminder on' : 'Reminder off');
     };
     document.getElementById('remTime').onchange = () => { save(); toast('Time saved'); };
-    document.getElementById('copy').onclick = async () => { try { await navigator.clipboard.writeText(S.challenge.code); toast('Code copied'); } catch { toast('Long-press the code to copy'); } };
+    document.getElementById('copy').onclick = async () => { try { await navigator.clipboard.writeText(location.origin + location.pathname + '?invite=' + S.challenge.code); toast('Invite link copied'); } catch { toast('Long-press the code to copy'); } };
     document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.daily = {}; S.weekly = {}; S.tab = 'today'; });
   }
 }

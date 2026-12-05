@@ -22,10 +22,16 @@ export const store = {
     uid = data.session.user.id;
     const r = await myChallenge(); cid = r.challenge?.id ?? null; return r;
   },
-  async signIn(email, password, create) {
-    const res = create ? await sb.auth.signUp({ email, password }) : await sb.auth.signInWithPassword({ email, password });
-    if (res.error) throw new Error(res.error.message);
-    if (!res.data.session) throw new Error('Check your email to confirm the account, then sign in.');
+  async signIn(email, password, create, inviteCode, name) {
+    if (create) {
+      const res = await sb.auth.signUp({ email, password, options: { data: { invite_code: inviteCode } } });
+      if (res.error) throw new Error(/database error|invite/i.test(res.error.message) ? 'That invite code is not valid.' : res.error.message);
+      if (!res.data.session) throw new Error('Check your email to confirm the account, then sign in.');
+      try { await sb.rpc('join_challenge', { p_code: inviteCode, p_display_name: name }); } catch {}
+    } else {
+      const res = await sb.auth.signInWithPassword({ email, password });
+      if (res.error) throw new Error(res.error.message);
+    }
     return this.init();
   },
   async createChallenge(name, displayName) {
