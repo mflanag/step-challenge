@@ -21,7 +21,7 @@ const ICON = {
   me: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg>',
 };
 
-const S = { tab: 'today', day: today(), user: null, challenge: null, daily: {}, weekly: {}, board: null, mode: 'join', err: '', loading: false };
+const S = { draft: {}, tab: 'today', day: today(), user: null, challenge: null, daily: {}, weekly: {}, board: null, mode: 'join', err: '', loading: false };
 
 function toast(msg) {
   document.querySelector('.toast')?.remove();
@@ -80,7 +80,9 @@ function weekDaysTotal(ws) {
   let t = 0; for (let i = 0; i < 7; i++) t += dailyPoints(S.daily[addDays(ws, i)]); return t;
 }
 function viewToday() {
-  const f = S.daily[S.day] || {}; const pts = dailyPoints(f);
+  const saved = S.daily[S.day]; const f = S.draft[S.day] || saved || {}; const pts = dailyPoints(f);
+  const dirty = !!S.draft[S.day] && DAILY.some(c => !!S.draft[S.day][c.key] !== !!(saved || {})[c.key]);
+  const btn = !saved ? ['Submit day', ''] : dirty ? ['Update day', ''] : ['Submitted ✓', 'disabled'];
   const d = parse(S.day); const isToday = S.day === today();
   const label = isToday ? 'Today' : S.day === addDays(today(), -1) ? 'Yesterday' : d.toLocaleDateString('en-US', { weekday: 'long' });
   const ws = weekStart(S.day);
@@ -91,6 +93,7 @@ function viewToday() {
   ${DAILY.map(c => `<button class="chal" data-key="${c.key}" aria-pressed="${!!f[c.key]}" data-testid="daily-${c.key}">
       <span class="box" aria-hidden="true">✓</span><span class="grow"><b>${c.label}</b><span class="muted">${c.hint}</span></span><span class="pts num">+${c.pts}</span></button>`).join('')}
   <div class="total"><span class="muted">Points for this day</span><b class="num" data-testid="day-total">${pts}<span class="muted" style="font-size:14px;font-weight:500"> / ${MAX_DAILY}</span></b></div>
+  <button class="btn" id="submitDay" ${btn[1]} data-testid="btn-submit-day" style="margin:0 0 var(--s4)${btn[1] ? ';opacity:.6' : ''}">${btn[0]}</button>
   <div class="card"><div class="weekhead"><b>Week of ${parse(ws).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</b><span class="muted num">${weekDaysTotal(ws)} challenge pts</span></div>
     <div class="row" aria-label="Daily completion">${[0, 1, 2, 3, 4, 5, 6].map(i => {
       const dd = addDays(ws, i); const p = dailyPoints(S.daily[dd]);
@@ -190,10 +193,13 @@ function bindApp() {
     document.getElementById('prev').onclick = () => { S.day = addDays(S.day, -1); render(); };
     document.getElementById('next').onclick = () => { if (S.day < today()) { S.day = addDays(S.day, 1); render(); } };
     document.querySelectorAll('[data-key]').forEach(b => b.onclick = () => {
-      const day = S.day; const f = { ...(S.daily[day] || {}) }; f[b.dataset.key] = !f[b.dataset.key];
-      S.daily[day] = f; render();
-      store.setDaily(day, f).catch(e => { toast('Not saved: ' + e.message); });
+      const day = S.day; const f = { ...(S.draft[day] || S.daily[day] || {}) }; f[b.dataset.key] = !f[b.dataset.key];
+      S.draft[day] = f; render();
     });
+    document.getElementById('submitDay').onclick = () => {
+      const day = S.day; const f = S.draft[day] || S.daily[day] || {};
+      guard(async () => { await store.setDaily(day, f); S.daily[day] = f; delete S.draft[day]; toast('Day submitted: ' + dailyPoints(f) + ' pts'); });
+    };
   }
   if (S.tab === 'steps') document.querySelectorAll('[data-save]').forEach(b => b.onclick = () => {
     const ws = b.dataset.save; const raw = document.querySelector(`[data-testid="steps-${ws}"]`).value.trim();
