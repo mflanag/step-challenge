@@ -12,6 +12,7 @@ export const TIERS = [
   { min: 49000, pts: 14 },
 ];
 export const PENALTY = -10;
+export const MAX_WEEKLY_STEPS = 200000;
 export const MAX_DAILY = DAILY.reduce((a, d) => a + d.pts, 0);
 
 export function stepPoints(steps) {

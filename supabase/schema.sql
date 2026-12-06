@@ -32,7 +32,7 @@ create table weekly_steps (
   challenge_id uuid references challenges on delete cascade,
   user_id uuid references auth.users on delete cascade default auth.uid(),
   week_start date not null,            -- Monday of the week
-  steps integer not null check (steps >= 0),
+  steps integer not null check (steps >= 0 and steps <= 200000),
   primary key (challenge_id, user_id, week_start)
 );
 create table reminder_prefs (

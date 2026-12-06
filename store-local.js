@@ -1,5 +1,5 @@
 // Demo store: everything lives on this device, with a few sample friends so the leaderboard has life.
-import { today, addDays, weekStart, isValidDay, isValidWeek, challengeWeeks, sumEntries } from './scoring.js';
+import { MAX_WEEKLY_STEPS, today, addDays, weekStart, isValidDay, isValidWeek, challengeWeeks, sumEntries } from './scoring.js';
 
 let mem = null;
 const KEY = 'step-challenge-demo-v1';
@@ -172,6 +172,7 @@ export const store = {
     if (steps == null) delete item.people.me.weekly[week];
     else {
       if (!isValidWeek(week, item.challenge)) throw new Error('That week is outside the challenge or in the future.');
+      if (!(steps >= 0 && steps <= MAX_WEEKLY_STEPS)) throw new Error(`Enter a step total between 0 and ${MAX_WEEKLY_STEPS.toLocaleString('en-US')}`);
       item.people.me.weekly[week] = steps;
     }
     write(s);

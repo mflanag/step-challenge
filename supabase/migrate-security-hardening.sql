@@ -33,3 +33,15 @@ grant execute on function public.join_challenge(text, text) to authenticated;
 grant execute on function public.leave_challenge(uuid) to authenticated;
 grant execute on function public.update_challenge_dates(uuid, date, date) to authenticated;
 grant execute on function public.leaderboard(uuid) to authenticated;
+
+-- 2. Cap weekly_steps at 200,000 in Postgres to match client validation.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'weekly_steps_max_cap' and conrelid = 'public.weekly_steps'::regclass
+  ) then
+    alter table public.weekly_steps
+      add constraint weekly_steps_max_cap check (steps >= 0 and steps <= 200000);
+  end if;
+end $$;

@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { DAILY, MAX_DAILY, PENALTY, stepPoints, dailyPoints, nextTier, today, addDays, weekStart, parse, TIERS, inChallengeDay, inChallengeWeek, isValidDay, isValidWeek, clampDay, firstChallengeWeek, challengeWeeks, challengeMonths, challengeDailyWeeks, sumEntries, buildPointsSeries } from './scoring.js';
+import { DAILY, MAX_DAILY, MAX_WEEKLY_STEPS, PENALTY, stepPoints, dailyPoints, nextTier, today, addDays, weekStart, parse, TIERS, inChallengeDay, inChallengeWeek, isValidDay, isValidWeek, clampDay, firstChallengeWeek, challengeWeeks, challengeMonths, challengeDailyWeeks, sumEntries, buildPointsSeries } from './scoring.js';
 
 const live = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
 const { store } = await import(live ? './store-supabase.js' : './store-local.js');
@@ -195,7 +195,7 @@ function viewSteps() {
     return `<div class="card" data-week="${ws}"><div class="weekhead"><b>${ws === cur ? 'This week' : fm(ws) + ' – ' + fm(end)}</b>
       <span class="badge ${!has ? 'none' : p < 0 ? 'neg' : ''}" data-testid="steps-badge-${ws}">${has ? sgn(p) + ' pts' : 'Not entered'}</span></div>
       ${ws === cur ? `<div class="muted" style="margin-bottom:8px">${fm(ws)} – ${fm(end)}</div>` : ''}
-      <div class="row"><input type="number" inputmode="numeric" min="0" max="500000" step="1" placeholder="Weekly total" value="${has ? v : ''}" aria-label="Steps for week of ${fm(ws)}" data-testid="steps-${ws}">
+      <div class="row"><input type="number" inputmode="numeric" min="0" max="${MAX_WEEKLY_STEPS}" step="1" placeholder="Weekly total" value="${has ? v : ''}" aria-label="Steps for week of ${fm(ws)}" data-testid="steps-${ws}">
       <button class="btn sm" data-save="${ws}">Save</button></div>
       ${has ? `<div class="bar ${p < 0 ? 'low' : ''}" style="margin-top:12px"><i style="width:${Math.min(100, v * 100 / topMin)}%"></i></div>
       <div class="muted" style="margin-top:6px">${nt ? `${nf(nt.remaining)} more steps for +${nt.pts} pts` : 'Top tier reached'}</div>` : ''}</div>`;
@@ -839,7 +839,7 @@ function bindApp() {
       guard(async () => {
         if (!isValidWeek(ws, S.challenge)) throw new Error('You can only log full weeks within the challenge up to this week.');
         if (raw === '') { await store.setWeekly(ws, null); delete S.weekly[ws]; toast('Cleared'); }
-        else { const n = Math.round(Number(raw)); if (!(n >= 0 && n <= 500000)) throw new Error('Enter a step total between 0 and 500,000');
+        else { const n = Math.round(Number(raw)); if (!(n >= 0 && n <= MAX_WEEKLY_STEPS)) throw new Error(`Enter a step total between 0 and ${nf(MAX_WEEKLY_STEPS)}`);
           await store.setWeekly(ws, n); S.weekly[ws] = n; toast('Saved: ' + sgn(stepPoints(n)) + ' pts'); }
       });
     });
