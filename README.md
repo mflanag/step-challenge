@@ -23,12 +23,14 @@ Defined in `scoring.js` (client) and the `leaderboard()` function in `schema.sql
 ## Email reminders (daily & weekly)
 1. Run `supabase/migrate-email-reminders.sql` in Supabase > SQL Editor (included in `schema.sql` for fresh setups).
 2. Create a free account at resend.com, verify a sender domain (or use Resend's test sender for your own email), and create an API key.
-3. In your GitHub repo: **Settings > Secrets and variables > Actions**, add:
-   - `SUPABASE_URL`: your Supabase Project URL
-   - `SUPABASE_SERVICE_ROLE_KEY`: your Supabase `service_role` secret key (Project Settings > API)
-   - `RESEND_API_KEY`: your Resend API key
-   - `REMINDER_FROM_EMAIL` *(optional)*: e.g. `Step Challenge <reminders@yourdomain.com>`
-   - `APP_URL` *(optional)*: your GitHub Pages URL (defaults to `https://mflanag.github.io/step-challenge/`)
+3. In your GitHub repo (**Settings > Secrets and variables > Actions**):
+   - **Secrets** tab:
+     - `SUPABASE_SERVICE_ROLE_KEY`: your Supabase `service_role` secret key (Project Settings > API)
+     - `RESEND_API_KEY`: your Resend API key
+   - **Variables** tab:
+     - `SUPABASE_URL`: your Supabase Project URL
+     - `REMINDER_FROM_EMAIL` *(optional)*: e.g. `Step Challenge <reminders@yourdomain.com>`
+     - `APP_URL` *(optional)*: your GitHub Pages URL (defaults to `https://mflanag.github.io/step-challenge/`)
 4. `.github/workflows/send-reminders.yml` runs hourly (and can be triggered manually via **Actions > Send Email Reminders > Run workflow**). Users toggle daily and weekly email reminders in the **Me** tab.
 
 ## Invite-only

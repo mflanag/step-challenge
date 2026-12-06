@@ -151,7 +151,7 @@ export async function run() {
   if (!serviceKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
   if (!dryRun && !resendKey) missing.push('RESEND_API_KEY');
   if (missing.length) {
-    console.log(`::warning::Skipping email reminders because required secrets are not configured: ${missing.join(', ')}`);
+    console.log(`::warning::Skipping email reminders because required secrets/variables are not configured: ${missing.join(', ')}`);
     return;
   }
 
