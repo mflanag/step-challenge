@@ -79,6 +79,7 @@ export function buildSupabaseHeaders(serviceRoleKey) {
 
 const fmtShort = s => parse(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const sanitizeLog = msg => String(msg || '').replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]');
 
 function makeClient(supabaseUrl, serviceRoleKey) {
   const base = supabaseUrl.replace(/\/$/, '');
@@ -89,12 +90,12 @@ function makeClient(supabaseUrl, serviceRoleKey) {
         ...opts,
         headers: { ...headers, ...(opts.headers || {}) },
       });
-      if (!res.ok) throw new Error(`Supabase REST ${path} (${res.status}): ${await res.text()}`);
+      if (!res.ok) throw new Error(`Supabase REST ${path.split('?')[0]} (${res.status}): ${sanitizeLog(await res.text())}`);
       return res.status === 204 ? null : res.json();
     },
     async authUser(userId) {
       const res = await fetch(`${base}/auth/v1/admin/users/${encodeURIComponent(userId)}`, { headers });
-      if (!res.ok) throw new Error(`Supabase Auth user ${userId} (${res.status}): ${await res.text()}`);
+      if (!res.ok) throw new Error(`Supabase Auth lookup failed (${res.status})`);
       return res.json();
     },
   };
@@ -269,7 +270,7 @@ export async function run() {
       }
     } catch (e) {
       errors++;
-      console.error(`Error processing ${tag}:`, e.message);
+      console.error(`Error processing ${tag}:`, sanitizeLog(e.message));
     }
   }
 
@@ -278,5 +279,5 @@ export async function run() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  run().catch(e => { console.error(e); process.exitCode = 1; });
+  run().catch(e => { console.error(sanitizeLog(e?.message || e)); process.exitCode = 1; });
 }
