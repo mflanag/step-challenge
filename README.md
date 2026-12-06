@@ -22,12 +22,12 @@ Defined in `scoring.js` (client) and the `leaderboard()` function in `schema.sql
 
 ## Email reminders (daily & weekly)
 1. Run `supabase/migrate-email-reminders.sql` in Supabase > SQL Editor (included in `schema.sql` for fresh setups).
-2. Create a free account at resend.com, verify a sender domain (or use Resend's test sender for your own email), and create an API key.
+2. Create (or use) a dedicated Gmail account with 2-Step Verification enabled, then generate a 16-character **App Password** under Google Account > Security > App Passwords.
 3. In your GitHub repo (**Settings > Secrets and variables > Actions**):
    - **Secrets** tab:
-     - `SUPABASE_SERVICE_ROLE_KEY`: your Supabase `service_role` secret key (Project Settings > API)
-     - `RESEND_API_KEY`: your Resend API key
-     - `REMINDER_FROM_EMAIL` *(optional)*: e.g. `Step Challenge <reminders@yourdomain.com>`
+     - `SUPABASE_SERVICE_ROLE_KEY`: your Supabase secret (`sb_secret_...`) or legacy `service_role` key (Project Settings > API)
+     - `GMAIL_USER`: your Gmail address (e.g. `friendsstepchallenge@gmail.com`)
+     - `GMAIL_APP_PASSWORD`: the 16-character Gmail App Password
    - **Variables** tab:
      - `SUPABASE_URL`: your Supabase Project URL
      - `APP_URL` *(optional)*: your GitHub Pages URL (defaults to `https://mflanag.github.io/step-challenge/`)

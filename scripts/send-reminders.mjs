@@ -67,16 +67,22 @@ export function targetWeeklyReminderWeek(pref, challenge, nowParts, loggedWeeksS
   return null;
 }
 
+export function buildSupabaseHeaders(serviceRoleKey) {
+  // Supabase's new sb_secret_... keys are not JWTs and must only be sent in the apikey header.
+  // Legacy service_role JWT keys (eyJ...) require both apikey and Authorization: Bearer.
+  return {
+    apikey: serviceRoleKey,
+    'Content-Type': 'application/json',
+    ...(serviceRoleKey.startsWith('sb_secret_') ? {} : { Authorization: `Bearer ${serviceRoleKey}` }),
+  };
+}
+
 const fmtShort = s => parse(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function makeClient(supabaseUrl, serviceRoleKey) {
   const base = supabaseUrl.replace(/\/$/, '');
-  const headers = {
-    apikey: serviceRoleKey,
-    Authorization: `Bearer ${serviceRoleKey}`,
-    'Content-Type': 'application/json',
-  };
+  const headers = buildSupabaseHeaders(serviceRoleKey);
   return {
     async rest(path, opts = {}) {
       const res = await fetch(`${base}/rest/v1/${path}`, {
@@ -92,22 +98,6 @@ function makeClient(supabaseUrl, serviceRoleKey) {
       return res.json();
     },
   };
-}
-
-async function sendEmail({ apiKey, from, to, subject, text, html, dryRun }) {
-  if (dryRun) {
-    console.log(`[dry-run] Would send to ${to}: "${subject}"`);
-    return;
-  }
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ from, to: [to], subject, text, html }),
-  });
-  if (!res.ok) throw new Error(`Resend API (${res.status}): ${await res.text()}`);
 }
 
 function buildDailyEmail(name, challengeName, dateStr, appUrl) {
@@ -142,17 +132,42 @@ export async function run() {
   const dryRun = process.argv.includes('--dry-run');
   const supabaseUrl = (process.env.SUPABASE_URL || '').trim();
   const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  const resendKey = (process.env.RESEND_API_KEY || '').trim();
-  const from = (process.env.REMINDER_FROM_EMAIL || '').trim() || 'Step Challenge <onboarding@resend.dev>';
+  const gmailUser = (process.env.GMAIL_USER || '').trim();
+  const gmailPass = (process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '');
   const appUrl = (process.env.APP_URL || '').trim() || 'https://mflanag.github.io/step-challenge/';
 
   const missing = [];
   if (!supabaseUrl) missing.push('SUPABASE_URL');
   if (!serviceKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
-  if (!dryRun && !resendKey) missing.push('RESEND_API_KEY');
+  if (!dryRun && !gmailUser) missing.push('GMAIL_USER');
+  if (!dryRun && !gmailPass) missing.push('GMAIL_APP_PASSWORD');
   if (missing.length) {
     console.log(`::warning::Skipping email reminders because required secrets/variables are not configured: ${missing.join(', ')}`);
     return;
+  }
+
+  let mailer = null;
+  async function sendEmail({ to, subject, text, html }) {
+    if (dryRun) {
+      console.log(`[dry-run] Would send email: "${subject}"`);
+      return;
+    }
+    if (!mailer) {
+      const { default: nodemailer } = await import('nodemailer');
+      mailer = nodemailer.createTransport({
+        host: 'smtp.gmail.com',
+        port: 465,
+        secure: true,
+        auth: { user: gmailUser, pass: gmailPass },
+      });
+    }
+    await mailer.sendMail({
+      from: `Step Challenge <${gmailUser}>`,
+      to,
+      subject,
+      text,
+      html,
+    });
   }
 
   const sb = makeClient(supabaseUrl, serviceKey);
@@ -185,7 +200,10 @@ export async function run() {
       && nowParts.timeStr >= (pref.weekly_time || '19:00')
       && pref.last_weekly_sent !== nowParts.dateStr;
 
-    if (!dailyCandidate && !weeklyCandidate) continue;
+    if (!dailyCandidate && !weeklyCandidate) {
+      console.log(`Skipping user ${pref.user_id.slice(0, 8)} (${nowParts.dateStr} ${nowParts.timeStr} ${nowParts.timeZone}): not due yet or already sent.`);
+      continue;
+    }
 
     try {
       const [memberRows, to] = await Promise.all([
@@ -201,7 +219,7 @@ export async function run() {
         );
         if (shouldSendDaily(pref, ch, nowParts, dRows.length > 0)) {
           const msg = buildDailyEmail(name, ch.name, nowParts.dateStr, appUrl);
-          await sendEmail({ apiKey: resendKey, from, to, ...msg, dryRun });
+          await sendEmail({ to, ...msg });
           if (!dryRun) {
             await sb.rest(
               `reminder_prefs?challenge_id=eq.${encodeURIComponent(pref.challenge_id)}&user_id=eq.${encodeURIComponent(pref.user_id)}`,
@@ -209,6 +227,8 @@ export async function run() {
             );
           }
           dailySent++;
+        } else {
+          console.log(`Skipping daily for user ${pref.user_id.slice(0, 8)}: already logged ${nowParts.dateStr}.`);
         }
       }
 
@@ -220,7 +240,7 @@ export async function run() {
         const targetWeek = targetWeeklyReminderWeek(pref, ch, nowParts, loggedWeeks);
         if (targetWeek) {
           const msg = buildWeeklyEmail(name, ch.name, targetWeek, appUrl);
-          await sendEmail({ apiKey: resendKey, from, to, ...msg, dryRun });
+          await sendEmail({ to, ...msg });
           if (!dryRun) {
             await sb.rest(
               `reminder_prefs?challenge_id=eq.${encodeURIComponent(pref.challenge_id)}&user_id=eq.${encodeURIComponent(pref.user_id)}`,
@@ -228,6 +248,8 @@ export async function run() {
             );
           }
           weeklySent++;
+        } else {
+          console.log(`Skipping weekly for user ${pref.user_id.slice(0, 8)}: week already logged or outside challenge.`);
         }
       }
     } catch (e) {
