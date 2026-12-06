@@ -27,9 +27,9 @@ Defined in `scoring.js` (client) and the `leaderboard()` function in `schema.sql
    - **Secrets** tab:
      - `SUPABASE_SERVICE_ROLE_KEY`: your Supabase `service_role` secret key (Project Settings > API)
      - `RESEND_API_KEY`: your Resend API key
+     - `REMINDER_FROM_EMAIL` *(optional)*: e.g. `Step Challenge <reminders@yourdomain.com>`
    - **Variables** tab:
      - `SUPABASE_URL`: your Supabase Project URL
-     - `REMINDER_FROM_EMAIL` *(optional)*: e.g. `Step Challenge <reminders@yourdomain.com>`
      - `APP_URL` *(optional)*: your GitHub Pages URL (defaults to `https://mflanag.github.io/step-challenge/`)
 4. `.github/workflows/send-reminders.yml` runs hourly (and can be triggered manually via **Actions > Send Email Reminders > Run workflow**). Users toggle daily and weekly email reminders in the **Me** tab.
 

@@ -18,6 +18,6 @@ jobs:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          REMINDER_FROM_EMAIL: ${{ vars.REMINDER_FROM_EMAIL }}
+          REMINDER_FROM_EMAIL: ${{ secrets.REMINDER_FROM_EMAIL }}
           APP_URL: ${{ vars.APP_URL }}
         run: node scripts/send-reminders.mjs
