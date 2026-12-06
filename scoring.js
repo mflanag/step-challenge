@@ -112,3 +112,71 @@ export function challengeWeeks(challenge, now = today()) {
   for (let ws = maxMon; ws >= first; ws = addDays(ws, -7)) out.push(ws);
   return out;
 }
+
+export function challengeMonths(challenge, now = today()) {
+  const start = challenge?.start_date || addDays(now, -60);
+  const end = challenge?.end_date && challenge.end_date < now ? challenge.end_date : now;
+  if (start > end) return [];
+  let [y, m] = start.split('-').map(Number);
+  const [ey, em] = end.split('-').map(Number);
+  const out = [];
+  while (y < ey || (y === ey && m <= em)) {
+    out.push(`${y}-${p2(m)}`);
+    m++;
+    if (m > 12) { m = 1; y++; }
+  }
+  return out.reverse();
+}
+
+export function challengeDailyWeeks(challenge, now = today()) {
+  const start = challenge?.start_date || addDays(now, -60);
+  const end = challenge?.end_date && challenge.end_date < now ? challenge.end_date : now;
+  if (start > end) return [];
+  const firstMon = weekStart(start);
+  const lastMon = weekStart(end);
+  const out = [];
+  for (let ws = lastMon; ws >= firstMon; ws = addDays(ws, -7)) out.push(ws);
+  return out;
+}
+
+export function buildPointsSeries(members, dailyRows = [], weeklyRows = [], challenge = null, now = today()) {
+  const start = challenge?.start_date || addDays(now, -13);
+  const end = challenge?.end_date && challenge.end_date < now ? challenge.end_date : now;
+  if (start > end) return { days: [], series: [] };
+
+  const days = [];
+  for (let d = start; d <= end; d = addDays(d, 1)) days.push(d);
+  const dayIdx = new Map(days.map((d, i) => [d, i]));
+
+  const deltas = new Map(members.map(m => [m.user_id, new Array(days.length).fill(0)]));
+
+  for (const r of dailyRows) {
+    const arr = deltas.get(r.user_id);
+    if (!arr || !inChallengeDay(r.day, challenge)) continue;
+    const i = dayIdx.get(r.day);
+    if (i != null) arr[i] += dailyPoints(r);
+  }
+
+  for (const r of weeklyRows) {
+    const arr = deltas.get(r.user_id);
+    if (!arr || r.steps == null || !inChallengeWeek(r.week_start, challenge)) continue;
+    if (r.week_start > end) continue;
+    const sun = addDays(r.week_start, 6);
+    const targetDay = sun <= end ? sun : end;
+    const i = dayIdx.get(targetDay);
+    if (i != null) arr[i] += stepPoints(r.steps);
+  }
+
+  const series = members.map(m => {
+    const arr = deltas.get(m.user_id) || [];
+    const points = [];
+    let acc = 0;
+    for (let i = 0; i < days.length; i++) {
+      acc += arr[i] || 0;
+      points.push(acc);
+    }
+    return { user_id: m.user_id, name: m.name, is_me: !!m.is_me, points };
+  });
+
+  return { days, series };
+}

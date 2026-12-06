@@ -183,6 +183,17 @@ export const store = {
       return { user_id: id, name: p.name, ...totals, is_me: id === 'me' };
     });
   },
+  async getChallengeHistory() {
+    const item = activeItem(read());
+    const daily = [], weekly = [];
+    for (const [user_id, p] of Object.entries(item.people)) {
+      for (const [day, f] of Object.entries(p.daily || {})) daily.push({ user_id, day, ...f });
+      for (const [week_start, steps] of Object.entries(p.weekly || {})) {
+        if (steps != null) weekly.push({ user_id, week_start, steps });
+      }
+    }
+    return { daily, weekly };
+  },
   async getMemberDetail(userId) {
     const p = activeItem(read()).people?.[userId];
     if (!p) throw new Error('Member not found');

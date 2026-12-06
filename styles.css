@@ -98,8 +98,13 @@ label{display:block;font-size:13px;font-weight:700;margin:var(--s3) 0 var(--s1);
 .hero{padding:var(--s6) var(--s4) var(--s4)}
 .hero h1{font-size:28px;line-height:1.1;margin:0 0 var(--s2);letter-spacing:-.02em;color:var(--green)}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2);margin:var(--s4) 0}
+.seg.seg3{grid-template-columns:repeat(3,1fr);margin:var(--s2) 0 var(--s3)}
+.seg.seg3 button{padding:8px;min-height:40px;font-size:14px}
 .seg button{font:inherit;font-weight:700;padding:11px;border-radius:10px;border:1.5px solid var(--line);background:var(--surface);cursor:pointer;min-height:46px;color:var(--muted)}
 .seg button[aria-pressed=true]{border-color:var(--green);color:var(--green);background:var(--tint)}
+.period-nav{display:flex;align-items:center;gap:var(--s2);margin-bottom:var(--s2)}
+.period-nav select{flex:1;min-height:40px;padding:8px 32px 8px 10px;font-size:14px}
+.iconbtn.sm-icon{width:38px;height:38px;font-size:18px;flex:none}
 .toast{position:fixed;left:50%;bottom:calc(80px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 16px;border-radius:99px;font-size:14px;font-weight:500;z-index:9}
 .skel{height:64px;border-radius:var(--r);background:linear-gradient(90deg,var(--line),#efe9d9,var(--line));background-size:200% 100%;animation:sh 1.2s infinite;margin-bottom:var(--s2)}
 @keyframes sh{to{background-position:-200% 0}}
@@ -127,4 +132,9 @@ label{display:block;font-size:13px;font-weight:700;margin:var(--s3) 0 var(--s1);
 .bar-svg{display:block;width:100%;max-width:none}
 .chart-key{display:flex;flex-wrap:wrap;gap:14px;margin-top:var(--s3);padding-top:var(--s2);border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
 .chart-key span{display:inline-flex;align-items:center;gap:6px}
+.race-svg{display:block;width:100%;height:auto;margin-top:var(--s2)}
+.race-legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:var(--s3)}
+.race-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:99px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:opacity .15s,border-color .15s,background .15s}
+.race-chip.sel{border-color:var(--green-2);background:var(--tint)}
+.race-chip.dim{opacity:.4}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

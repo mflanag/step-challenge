@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { DAILY, MAX_DAILY, PENALTY, stepPoints, dailyPoints, nextTier, today, addDays, weekStart, parse, TIERS, inChallengeDay, inChallengeWeek, isValidDay, isValidWeek, clampDay, firstChallengeWeek, challengeWeeks, sumEntries } from './scoring.js';
+import { DAILY, MAX_DAILY, PENALTY, stepPoints, dailyPoints, nextTier, today, addDays, weekStart, parse, TIERS, inChallengeDay, inChallengeWeek, isValidDay, isValidWeek, clampDay, firstChallengeWeek, challengeWeeks, challengeMonths, challengeDailyWeeks, sumEntries, buildPointsSeries } from './scoring.js';
 
 const live = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
 const { store } = await import(live ? './store-supabase.js' : './store-local.js');
@@ -15,6 +15,7 @@ const challengeRange = ch => ch?.start_date
   : '';
 const fmtK = n => n >= 1000 ? (n / 1000).toFixed(n % 1000 === 0 ? 0 : 1) + 'k' : String(n);
 const HABIT_COLORS = { workout: '#14532d', reading: '#2e8b57', water: '#2563eb', meditation: '#ea580c' };
+const LINE_COLORS = ['#14532d', '#ea580c', '#2563eb', '#9333ea', '#0d9488', '#dc2626', '#ca8a04', '#db2777', '#4f46e5', '#475569'];
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MON_SUN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles'; } catch { return 'America/Los_Angeles'; } };
@@ -26,7 +27,7 @@ const ICON = {
   me: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg>',
 };
 
-const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', createStart: today(), createEnd: addDays(today(), 27), editModal: null, chalModal: null, memberView: null, prevWeeksOpen: null, draft: {}, tab: 'today', day: today(), user: null, email: '', challenge: null, challenges: [], daily: {}, weekly: {}, reminders: defaultReminders(), board: null, mode: 'join', err: '', loading: false };
+const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', createStart: today(), createEnd: addDays(today(), 27), editModal: null, chalModal: null, memberView: null, prevWeeksOpen: null, draft: {}, tab: 'today', day: today(), user: null, email: '', challenge: null, challenges: [], daily: {}, weekly: {}, reminders: defaultReminders(), board: null, history: null, focusUser: null, mode: 'join', err: '', loading: false };
 
 function toast(msg) {
   document.querySelector('.toast')?.remove();
@@ -248,10 +249,33 @@ function viewSteps() {
   return `${tierCard}${rows}`;
 }
 
-function renderDailyPie(daily) {
+function fmtMonth(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+}
+
+function renderDailyPie(daily, m) {
+  const now = today();
+  const scope = m.dailyScope || 'all';
+  const months = challengeMonths(S.challenge, now);
+  const weeks = challengeDailyWeeks(S.challenge, now);
+  const selMonth = months.includes(m.dailyMonth) ? m.dailyMonth : (months[0] || null);
+  const selWeek = weeks.includes(m.dailyWeek) ? m.dailyWeek : (weeks[0] || null);
+  m.dailyMonth = selMonth;
+  m.dailyWeek = selWeek;
+
+  const fm = x => parse(x).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const curWs = weekStart(now);
+  const matchesScope = day => {
+    if (!inChallengeDay(day, S.challenge)) return false;
+    if (scope === 'month') return !!selMonth && day.startsWith(selMonth + '-');
+    if (scope === 'week') return !!selWeek && day >= selWeek && day <= addDays(selWeek, 6);
+    return true;
+  };
+
   const counts = Object.fromEntries(DAILY.map(h => [h.key, 0]));
   for (const [day, flags] of Object.entries(daily || {})) {
-    if (!inChallengeDay(day, S.challenge) || !flags) continue;
+    if (!flags || !matchesScope(day)) continue;
     for (const h of DAILY) if (flags[h.key]) counts[h.key]++;
   }
   const items = DAILY.map(h => ({
@@ -306,8 +330,39 @@ function renderDailyPie(daily) {
     </div>`;
   }).join('');
 
+  let picker = '';
+  if (scope === 'month') {
+    if (months.length) {
+      const idx = months.indexOf(selMonth);
+      picker = `<div class="period-nav">
+        <button type="button" class="iconbtn sm-icon" id="dailyPeriodOlder" aria-label="Previous month" ${idx >= months.length - 1 ? 'disabled' : ''}>‹</button>
+        <select id="dailyPeriodSelect" aria-label="Select month" data-testid="select-daily-month">${months.map(ym => `<option value="${ym}" ${ym === selMonth ? 'selected' : ''}>${esc(fmtMonth(ym))}</option>`).join('')}</select>
+        <button type="button" class="iconbtn sm-icon" id="dailyPeriodNewer" aria-label="Next month" ${idx <= 0 ? 'disabled' : ''}>›</button>
+      </div>`;
+    } else {
+      picker = '<div class="muted" style="font-size:13px;margin-bottom:var(--s2)">Challenge has not started yet.</div>';
+    }
+  } else if (scope === 'week') {
+    if (weeks.length) {
+      const idx = weeks.indexOf(selWeek);
+      picker = `<div class="period-nav">
+        <button type="button" class="iconbtn sm-icon" id="dailyPeriodOlder" aria-label="Previous week" ${idx >= weeks.length - 1 ? 'disabled' : ''}>‹</button>
+        <select id="dailyPeriodSelect" aria-label="Select week" data-testid="select-daily-week">${weeks.map(ws => `<option value="${ws}" ${ws === selWeek ? 'selected' : ''}>${esc(fm(ws) + ' – ' + fm(addDays(ws, 6)) + (ws === curWs ? ' (This week)' : ''))}</option>`).join('')}</select>
+        <button type="button" class="iconbtn sm-icon" id="dailyPeriodNewer" aria-label="Next week" ${idx <= 0 ? 'disabled' : ''}>›</button>
+      </div>`;
+    } else {
+      picker = '<div class="muted" style="font-size:13px;margin-bottom:var(--s2)">Challenge has not started yet.</div>';
+    }
+  }
+
   return `<div class="card" data-testid="member-daily-pie">
-    <div class="weekhead"><h2 style="margin:0">Daily challenges</h2><span class="muted num">${totalPts} pts total</span></div>
+    <div class="weekhead"><h2 style="margin:0">Daily challenges</h2><span class="muted num">${totalPts} pts</span></div>
+    <div class="seg seg3" role="group" aria-label="Daily challenge timeframe">
+      <button type="button" data-dscope="all" aria-pressed="${scope === 'all'}" data-testid="dscope-all">All</button>
+      <button type="button" data-dscope="month" aria-pressed="${scope === 'month'}" data-testid="dscope-month">Month</button>
+      <button type="button" data-dscope="week" aria-pressed="${scope === 'week'}" data-testid="dscope-week">Week</button>
+    </div>
+    ${picker}
     <div class="pie-wrap"><svg viewBox="0 0 220 220" class="pie-svg" role="img" aria-label="Daily challenge points pie chart">${svgBody}</svg></div>
     <div class="legend">${legend}</div>
   </div>`;
@@ -424,8 +479,91 @@ function viewMemberDetail() {
       <div class="stat"><span class="muted">Avg / wk</span><b class="num">${totals.weeks_logged ? fmtK(avgSteps) : '—'}</b><small class="muted">${totals.weeks_logged ? nf(totalSteps) + ' total' : 'none yet'}</small></div>
     </div>
   </div>
-  ${renderDailyPie(m.daily)}
+  ${renderDailyPie(m.daily, m)}
   ${renderStepsBar(m.weekly)}`;
+}
+
+function renderPointsRace(rows) {
+  if (!S.history) return '';
+  const { days, series } = buildPointsSeries(rows, S.history.daily, S.history.weekly, S.challenge);
+  if (!days.length) {
+    return `<div class="card" style="margin-top:var(--s4)" data-testid="board-race-chart">
+      <h2 style="margin:0 0 var(--s2)">Points over time</h2>
+      <p class="muted" style="margin:0">Lead chart will appear once the challenge starts.</p>
+    </div>`;
+  }
+
+  const allVals = series.flatMap(s => s.points);
+  const rawMin = Math.min(0, ...allVals);
+  const rawMax = Math.max(25, ...allVals);
+  const span = Math.max(25, rawMax - rawMin);
+  const step = span <= 50 ? 10 : span <= 150 ? 25 : span <= 400 ? 50 : span <= 1000 ? 100 : Math.ceil(span / 4 / 100) * 100;
+  const minVal = Math.floor(rawMin / step) * step;
+  const maxVal = Math.ceil(rawMax / step) * step;
+  const rangeVal = Math.max(1, maxVal - minVal);
+
+  const W = 360, H = 212, padL = 38, padR = 14, padT = 14, padB = 28;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const xOf = i => days.length === 1 ? padL + plotW / 2 : padL + (i / (days.length - 1)) * plotW;
+  const yOf = v => padT + plotH - ((v - minVal) / rangeVal) * plotH;
+
+  const yTicks = [];
+  for (let v = minVal; v <= maxVal; v += step) yTicks.push(v);
+  if (yTicks.length > 6) {
+    const keep = [yTicks[0], yTicks[Math.floor(yTicks.length / 3)], yTicks[Math.floor((2 * yTicks.length) / 3)], yTicks[yTicks.length - 1]];
+    yTicks.splice(0, yTicks.length, ...new Set(keep));
+  }
+
+  const grid = yTicks.map(v => {
+    const y = yOf(v).toFixed(1);
+    const isZero = v === 0;
+    return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${isZero ? 'var(--muted)' : 'var(--line)'}" stroke-width="${isZero ? '1.2' : '1'}" ${isZero ? 'opacity=".5"' : 'stroke-dasharray="3 3"'}/>
+      <text x="${padL - 6}" y="${y}" text-anchor="end" dominant-baseline="central" fill="var(--muted)" font-size="10">${v}</text>`;
+  }).join('');
+
+  const fm = x => parse(x).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const xIdxs = days.length <= 4
+    ? days.map((_, i) => i)
+    : [...new Set([0, Math.round((days.length - 1) / 3), Math.round(((days.length - 1) * 2) / 3), days.length - 1])];
+  const xLabels = xIdxs.map((i, idx) => {
+    const anchor = days.length === 1 ? 'middle' : idx === 0 ? 'start' : idx === xIdxs.length - 1 ? 'end' : 'middle';
+    return `<text x="${xOf(i).toFixed(1)}" y="${H - 8}" text-anchor="${anchor}" fill="var(--muted)" font-size="10">${esc(fm(days[i]))}</text>`;
+  }).join('');
+
+  const focus = S.focusUser && series.some(s => s.user_id === S.focusUser) ? S.focusUser : null;
+  const ordered = [...series.map((s, idx) => ({ ...s, color: LINE_COLORS[idx % LINE_COLORS.length] }))];
+  if (focus) ordered.sort((a, b) => (a.user_id === focus ? 1 : b.user_id === focus ? -1 : 0));
+
+  const lines = ordered.map(s => {
+    const active = !focus || s.user_id === focus;
+    const sw = s.user_id === focus ? 3.2 : s.is_me ? 2.5 : 2;
+    const op = active ? 1 : 0.18;
+    const lastIdx = s.points.length - 1;
+    const lastVal = s.points[lastIdx];
+    const ptsAttr = s.points.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
+    const lineEl = days.length > 1
+      ? `<polyline fill="none" stroke="${s.color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}" points="${ptsAttr}"><title>${esc(s.name)}: ${lastVal} pts</title></polyline>`
+      : '';
+    const dotEl = `<circle cx="${xOf(lastIdx).toFixed(1)}" cy="${yOf(lastVal).toFixed(1)}" r="${s.user_id === focus ? 4.5 : 3.2}" fill="${s.color}" opacity="${op}"><title>${esc(s.name)}: ${lastVal} pts</title></circle>`;
+    return lineEl + dotEl;
+  }).join('');
+
+  const chips = series.map((s, idx) => {
+    const color = LINE_COLORS[idx % LINE_COLORS.length];
+    const isFocused = focus === s.user_id;
+    const dimmed = focus && !isFocused;
+    return `<button type="button" class="race-chip${isFocused ? ' sel' : ''}${dimmed ? ' dim' : ''}" data-focus-user="${esc(s.user_id)}" aria-pressed="${isFocused}">
+      <span class="swatch" style="background:${color}"></span>
+      <span>${esc(s.name)}${s.is_me ? ' (you)' : ''}</span>
+    </button>`;
+  }).join('');
+
+  return `<div class="card" style="margin-top:var(--s4)" data-testid="board-race-chart">
+    <div class="weekhead"><h2 style="margin:0">Points over time</h2><span class="muted" style="font-size:12px">${days.length} ${days.length === 1 ? 'day' : 'days'}</span></div>
+    <svg viewBox="0 0 ${W} ${H}" class="race-svg" role="img" aria-label="Cumulative points by day for each player">${grid}${xLabels}${lines}</svg>
+    <div class="race-legend">${chips}</div>
+    <p class="muted" style="margin:8px 0 0;font-size:12px">Tap a player below the chart to highlight their line.</p>
+  </div>`;
 }
 
 function viewBoard() {
@@ -439,7 +577,8 @@ function viewBoard() {
     return `<button type="button" class="rank p${rank} ${r.is_me ? 'me' : ''}" data-member="${esc(r.user_id)}" data-rank="${rank}" data-testid="rank-${i}"><span class="pos">${rank}</span>
     <div class="grow"><b>${esc(r.name)}${r.is_me ? ' (you)' : ''}</b><div class="sub num">${r.daily_points} daily · ${sgn(r.step_points)} steps · ${r.weeks_logged} wk logged</div></div>
     <span class="tot num">${r.total}</span><span class="chev" aria-hidden="true">›</span></button>`; }).join('')}
-  <p class="muted" style="margin-top:var(--s4)">Tap any player to view their daily breakdown and step history. Weeks only count once steps are entered.</p>`;
+  <p class="muted" style="margin-top:var(--s3)">Tap any player above to view their daily breakdown and step history.</p>
+  ${renderPointsRace(rows)}`;
 }
 
 function viewMe() {
@@ -631,11 +770,17 @@ function bindJoin() {
       S.user = name; S.invite = ''; S.stage = 'app'; S.tab = S.mode === 'create' ? 'me' : 'today'; await loadAll();
     }); };
 }
-async function loadBoard() { S.board = await store.leaderboard(); render(); }
+async function loadBoard() {
+  [S.board, S.history] = await Promise.all([store.leaderboard(), store.getChallengeHistory()]);
+  render();
+}
 async function openMember(userId, rank) {
   const row = S.board?.find(r => r.user_id === userId);
   if (!row) return;
-  S.memberView = { user_id: userId, name: row.name, rank, is_me: row.is_me, loading: true, daily: null, weekly: null };
+  const keepScope = S.memberView?.user_id === userId
+    ? { dailyScope: S.memberView.dailyScope, dailyMonth: S.memberView.dailyMonth, dailyWeek: S.memberView.dailyWeek }
+    : { dailyScope: 'all', dailyMonth: null, dailyWeek: null };
+  S.memberView = { user_id: userId, name: row.name, rank, is_me: row.is_me, loading: true, daily: null, weekly: null, ...keepScope };
   render(); window.scrollTo(0, 0);
   try {
     const detail = await store.getMemberDetail(userId);
@@ -704,6 +849,35 @@ function bindApp() {
     document.getElementById('backBoard')?.addEventListener('click', () => { S.memberView = null; render(); window.scrollTo(0, 0); });
     document.getElementById('refreshMember')?.addEventListener('click', () => { if (S.memberView) openMember(S.memberView.user_id, S.memberView.rank); });
     document.querySelectorAll('[data-member]').forEach(b => b.onclick = () => openMember(b.dataset.member, Number(b.dataset.rank)));
+    document.querySelectorAll('[data-focus-user]').forEach(b => b.onclick = () => {
+      const uid = b.dataset.focusUser;
+      S.focusUser = S.focusUser === uid ? null : uid;
+      render();
+    });
+    if (S.memberView && !S.memberView.loading) {
+      document.querySelectorAll('[data-dscope]').forEach(b => b.onclick = () => {
+        S.memberView.dailyScope = b.dataset.dscope;
+        render();
+      });
+      const sel = document.getElementById('dailyPeriodSelect');
+      if (sel) {
+        const list = S.memberView.dailyScope === 'month' ? challengeMonths(S.challenge) : challengeDailyWeeks(S.challenge);
+        const setVal = v => {
+          if (S.memberView.dailyScope === 'month') S.memberView.dailyMonth = v;
+          else S.memberView.dailyWeek = v;
+          render();
+        };
+        sel.onchange = () => setVal(sel.value);
+        document.getElementById('dailyPeriodOlder')?.addEventListener('click', () => {
+          const i = list.indexOf(sel.value);
+          if (i >= 0 && i < list.length - 1) setVal(list[i + 1]);
+        });
+        document.getElementById('dailyPeriodNewer')?.addEventListener('click', () => {
+          const i = list.indexOf(sel.value);
+          if (i > 0) setVal(list[i - 1]);
+        });
+      }
+    }
   }
   if (S.tab === 'me') {
     const saveRem = (patch, msg) => {
@@ -752,12 +926,12 @@ function bindApp() {
       guard(async () => {
         const r = await store.selectChallenge(targetId);
         await applyChallengeState(r);
-        S.draft = {}; S.board = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today();
+        S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today();
         await loadAll();
         toast('Switched to ' + S.challenge.name);
       });
     });
-    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.challenge = null; S.challenges = []; S.email = ''; S.reminders = defaultReminders(); S.editModal = null; S.chalModal = null; S.memberView = null; S.prevWeeksOpen = null; S.daily = {}; S.weekly = {}; S.draft = {}; S.board = null; S.day = today(); S.tab = 'today'; });
+    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.challenge = null; S.challenges = []; S.email = ''; S.reminders = defaultReminders(); S.editModal = null; S.chalModal = null; S.memberView = null; S.prevWeeksOpen = null; S.daily = {}; S.weekly = {}; S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.day = today(); S.tab = 'today'; });
   }
   if (S.chalModal) {
     document.getElementById('chalModalBg').onclick = e => { if (e.target.id === 'chalModalBg' && !S.chalModal.saving) { S.chalModal = null; render(); } };
@@ -772,7 +946,7 @@ function bindApp() {
           try {
             const r = await store.leaveChallenge(oldId);
             await applyChallengeState(r);
-            S.chalModal = null; S.draft = {}; S.board = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today();
+            S.chalModal = null; S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today();
             if (S.challenge) {
               await loadAll();
             } else {
@@ -802,7 +976,7 @@ function bindApp() {
             await store.joinChallenge(code, name);
             const r = await store.listChallenges();
             await applyChallengeState(r);
-            S.chalModal = null; S.draft = {}; S.board = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today(); S.tab = 'today';
+            S.chalModal = null; S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today(); S.tab = 'today';
             await loadAll();
             toast('Joined ' + S.challenge.name);
           } catch (e) {
@@ -836,7 +1010,7 @@ function bindApp() {
             await store.createChallenge(title, name, start, end);
             const r = await store.listChallenges();
             await applyChallengeState(r);
-            S.chalModal = null; S.draft = {}; S.board = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today(); S.tab = 'me';
+            S.chalModal = null; S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today(); S.tab = 'me';
             await loadAll();
             toast('Challenge created');
           } catch (e) {
@@ -880,7 +1054,7 @@ function bindApp() {
             S.challenge = await store.updateChallengeDates(start, end);
             S.challenges = S.challenges.map(c => c.id === S.challenge.id ? { ...c, ...S.challenge } : c);
             S.day = clampDay(S.day, S.challenge);
-            S.draft = {}; S.board = null; S.memberView = null; S.prevWeeksOpen = null; S.editModal = null;
+            S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.editModal = null;
             toast('Challenge dates updated');
           } catch (e) {
             if (S.editModal) { S.editModal.saving = false; S.editModal.err = e.message || 'Could not update dates'; }
