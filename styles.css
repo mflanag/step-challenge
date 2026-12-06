@@ -75,4 +75,11 @@ label{display:block;font-size:13px;font-weight:700;margin:var(--s3) 0 var(--s1);
 .skel{height:64px;border-radius:var(--r);background:linear-gradient(90deg,var(--line),#efe9d9,var(--line));background-size:200% 100%;animation:sh 1.2s infinite;margin-bottom:var(--s2)}
 @keyframes sh{to{background-position:-200% 0}}
 .demo{background:var(--orange-tint);color:#9a3412;font-size:13px;padding:8px var(--s4);font-weight:500}
+.modal-bg{position:fixed;inset:0;background:rgba(20,35,26,.55);display:grid;place-items:center;padding:var(--s4);z-index:20}
+.modal{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:var(--s5) var(--s4);width:100%;max-width:440px;max-height:90dvh;overflow-y:auto;box-shadow:0 16px 40px rgba(0,0,0,.22)}
+.modal h2{font-size:18px;margin:0 0 var(--s3)}
+.warn{background:var(--orange-tint);color:#9a3412;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.4;margin-bottom:var(--s3)}
+.modal-actions{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2);margin-top:var(--s4)}
+.modal-actions .btn{margin-top:0}
+.btn.warn-btn{background:var(--orange);color:#fff}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

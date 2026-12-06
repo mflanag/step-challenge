@@ -112,6 +112,33 @@ begin
   return c;
 end $$;
 
+create function update_challenge_dates(
+  p_challenge uuid,
+  p_start_date date,
+  p_end_date date
+) returns challenges
+language plpgsql security definer set search_path = public as $$
+declare c challenges;
+begin
+  if not is_member(p_challenge) then
+    raise exception 'Only challenge members can update challenge dates';
+  end if;
+  if p_start_date is null or p_end_date is null then
+    raise exception 'Start date and end date are required';
+  end if;
+  if p_end_date < p_start_date then
+    raise exception 'End date must be on or after start date';
+  end if;
+  update challenges
+  set start_date = p_start_date, end_date = p_end_date
+  where id = p_challenge
+  returning * into c;
+  if not found then
+    raise exception 'Challenge not found';
+  end if;
+  return c;
+end $$;
+
 -- Points live here so every phone sees identical totals.
 -- Weeks with no steps entered yet score nothing (the -10 applies once a low total is entered).
 create function leaderboard(p_challenge uuid)

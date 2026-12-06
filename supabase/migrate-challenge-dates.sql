@@ -72,3 +72,30 @@ begin
   insert into public.members (challenge_id, user_id, name) values (c.id, auth.uid(), p_display_name);
   return c;
 end $$;
+
+create or replace function public.update_challenge_dates(
+  p_challenge uuid,
+  p_start_date date,
+  p_end_date date
+) returns public.challenges
+language plpgsql security definer set search_path = public as $$
+declare c public.challenges;
+begin
+  if not public.is_member(p_challenge) then
+    raise exception 'Only challenge members can update challenge dates';
+  end if;
+  if p_start_date is null or p_end_date is null then
+    raise exception 'Start date and end date are required';
+  end if;
+  if p_end_date < p_start_date then
+    raise exception 'End date must be on or after start date';
+  end if;
+  update public.challenges
+  set start_date = p_start_date, end_date = p_end_date
+  where id = p_challenge
+  returning * into c;
+  if not found then
+    raise exception 'Challenge not found';
+  end if;
+  return c;
+end $$;

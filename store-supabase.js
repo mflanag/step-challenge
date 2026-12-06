@@ -47,6 +47,20 @@ export const store = {
     const row = check(await sb.rpc('join_challenge', { p_code: code.trim().toUpperCase(), p_display_name: displayName }));
     cid = row.id; return row;
   },
+  async getChallenge() {
+    const r = await myChallenge();
+    cid = r.challenge?.id ?? null;
+    return r.challenge;
+  },
+  async updateChallengeDates(startDate, endDate) {
+    if (!startDate || !endDate) throw new Error('Start date and end date are required');
+    if (endDate < startDate) throw new Error('End date must be on or after start date');
+    return check(await sb.rpc('update_challenge_dates', {
+      p_challenge: cid,
+      p_start_date: startDate,
+      p_end_date: endDate,
+    }));
+  },
   async getDaily(from, to) {
     let q = sb.from('daily_entries').select('*').eq('challenge_id', cid).eq('user_id', uid);
     if (from) q = q.gte('day', from);

@@ -40,6 +40,15 @@ export const store = {
     return read().challenge;
   },
   async joinChallenge(_code, displayName) { write(seed(displayName)); return read().challenge; },
+  async getChallenge() { return read()?.challenge ?? null; },
+  async updateChallengeDates(startDate, endDate) {
+    if (!startDate || !endDate) throw new Error('Start date and end date are required');
+    if (endDate < startDate) throw new Error('End date must be on or after start date');
+    const s = read();
+    s.challenge = { ...s.challenge, start_date: startDate, end_date: endDate };
+    write(s);
+    return s.challenge;
+  },
   async getDaily(from, to) {
     const out = {}; const d = read().people.me.daily;
     for (const k in d) if ((!from || k >= from) && (!to || k <= to)) out[k] = d[k];

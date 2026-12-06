@@ -22,7 +22,7 @@ const ICON = {
   me: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg>',
 };
 
-const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', createStart: today(), createEnd: addDays(today(), 27), draft: {}, tab: 'today', day: today(), user: null, challenge: null, daily: {}, weekly: {}, board: null, mode: 'join', err: '', loading: false };
+const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', createStart: today(), createEnd: addDays(today(), 27), editModal: null, draft: {}, tab: 'today', day: today(), user: null, challenge: null, daily: {}, weekly: {}, board: null, mode: 'join', err: '', loading: false };
 
 function toast(msg) {
   document.querySelector('.toast')?.remove();
@@ -45,7 +45,8 @@ async function boot() {
   } catch (e) { S.stage = 'auth'; S.err = e.message; }
   render(); scheduleReminder();
 }
-async function loadAll() {
+async function loadAll(refreshChallenge = false) {
+  if (refreshChallenge) { const ch = await store.getChallenge(); if (ch) S.challenge = ch; }
   S.day = clampDay(S.day, S.challenge);
   [S.daily, S.weekly] = await Promise.all([store.getDaily(), store.getWeekly()]);
 }
@@ -171,11 +172,14 @@ function viewMe() {
   const perm = 'Notification' in window ? Notification.permission : 'unsupported';
   const range = S.challenge.start_date
     ? (S.challenge.end_date ? `${fmtShort(S.challenge.start_date)} – ${fmtShort(S.challenge.end_date)}` : `Started ${fmtShort(S.challenge.start_date)}`)
-    : '';
+    : 'No dates set';
   return `<div class="card"><h2>${esc(S.user)}</h2><span class="muted">${esc(S.challenge.name)}</span>
-    ${range ? `<div class="muted" style="margin-top:2px" data-testid="challenge-dates">${esc(range)}</div>` : ''}
     <label>Invite code (share the link below)</label><div class="code" data-testid="invite-code">${esc(S.challenge.code)}</div>
     <button class="btn alt" id="copy">Copy invite link</button></div>
+  <div class="card"><h2>Challenge dates</h2>
+    <div style="font-weight:700" data-testid="challenge-dates">${esc(range)}</div>
+    <p class="muted" style="margin:8px 0 0;font-size:13px">Any member can edit the start and end dates for everyone. Scoring rules cannot be changed.</p>
+    <button class="btn alt" id="editDates" data-testid="btn-edit-dates">Edit challenge dates</button></div>
   <div class="card"><h2>Daily reminder</h2>
     <div class="toggle"><span>Remind me to log my day</span><input type="checkbox" class="sw" id="remOn" ${rem.on ? 'checked' : ''} aria-label="Daily reminder" data-testid="toggle-reminder"></div>
     <label for="remTime">Time</label><input type="time" id="remTime" value="${rem.time}">
@@ -183,6 +187,46 @@ function viewMe() {
       perm === 'unsupported' ? 'Add the app to your Home Screen first, then reopen it to enable reminders.' :
       'Reminders fire while the app is open or recently active. For a guaranteed alarm, also add an iOS Shortcuts or Reminders alert.'}</p></div>
   <button class="btn danger" id="leave" data-testid="btn-leave">${live ? 'Sign out' : 'Reset demo'}</button>`;
+}
+
+function viewEditModal() {
+  const m = S.editModal;
+  if (!m) return '';
+  if (m.step === 'confirm') {
+    const oldRange = S.challenge.start_date
+      ? (S.challenge.end_date ? `${fmtShort(S.challenge.start_date)} – ${fmtShort(S.challenge.end_date)}` : `Started ${fmtShort(S.challenge.start_date)}`)
+      : 'Not set';
+    const newRange = `${fmtShort(m.start)} – ${fmtShort(m.end)}`;
+    return `<div class="modal-bg" id="modalBg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" data-testid="modal-confirm-dates">
+      <h2 id="modalTitle">Confirm challenge edit</h2>
+      <div class="warn">This will update <b>${esc(S.challenge.name)}</b> for everyone in the challenge.</div>
+      <div class="card" style="background:var(--bg);margin-bottom:var(--s3)">
+        <div class="muted" style="font-size:12px">Current dates</div>
+        <div style="font-weight:700;margin-bottom:8px">${esc(oldRange)}</div>
+        <div class="muted" style="font-size:12px">New dates</div>
+        <div style="font-weight:700;color:var(--green)">${esc(newRange)}</div>
+      </div>
+      <p class="muted" style="margin:0;font-size:13px">Members can only add or update entries within these dates (up to today). Points and scoring rules stay unchanged.</p>
+      ${m.err ? `<div class="err" role="alert">${esc(m.err)}</div>` : ''}
+      <div class="modal-actions">
+        <button class="btn alt" type="button" id="modalBack" ${m.saving ? 'disabled' : ''} data-testid="btn-modal-back">Go back</button>
+        <button class="btn warn-btn" type="button" id="modalConfirm" ${m.saving ? 'disabled' : ''} data-testid="btn-modal-confirm">${m.saving ? 'Updating…' : 'Yes, update dates'}</button>
+      </div></div></div>`;
+  }
+  return `<div class="modal-bg" id="modalBg"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" data-testid="modal-edit-dates">
+    <h2 id="modalTitle">Edit challenge dates</h2>
+    <div class="warn">You are editing the shared challenge dates for everyone in <b>${esc(S.challenge.name)}</b>. Points cannot be changed.</div>
+    <form id="editDatesForm">
+      <div class="grid2">
+        <div><label for="esd">Start date</label><input id="esd" type="date" value="${esc(m.start)}" required data-testid="input-edit-start"></div>
+        <div><label for="eed">End date</label><input id="eed" type="date" value="${esc(m.end)}" min="${esc(m.start)}" required data-testid="input-edit-end"></div>
+      </div>
+      ${m.err ? `<div class="err" role="alert">${esc(m.err)}</div>` : ''}
+      <div class="modal-actions">
+        <button class="btn alt" type="button" id="modalCancel" data-testid="btn-modal-cancel">Cancel</button>
+        <button class="btn" type="submit" data-testid="btn-modal-next">Continue</button>
+      </div>
+    </form></div></div>`;
 }
 
 const TABS = [['today', 'Today'], ['steps', 'Steps'], ['board', 'Board'], ['me', 'Me']];
@@ -196,7 +240,7 @@ function render() {
   <header class="top"><div><h1>${{ today: 'Daily challenges', steps: 'Weekly steps', board: 'Leaderboard', me: 'Profile' }[S.tab]}</h1><small>${esc(sub)}</small></div>
   <span class="pill num" data-testid="my-total">${myTotal()} pts</span></header>
   <main>${body}</main>
-  <nav class="tabs" aria-label="Main">${TABS.map(([k, l]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''} data-testid="tab-${k}">${ICON[k === 'me' ? 'me' : k]}${l}</button>`).join('')}</nav>`;
+  <nav class="tabs" aria-label="Main">${TABS.map(([k, l]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''} data-testid="tab-${k}">${ICON[k === 'me' ? 'me' : k]}${l}</button>`).join('')}</nav>${viewEditModal()}`;
   bindApp(); if (keep) document.getElementById(keep)?.focus?.();
 }
 function myTotal() {
@@ -279,7 +323,55 @@ function bindApp() {
     };
     document.getElementById('remTime').onchange = () => { save(); toast('Time saved'); };
     document.getElementById('copy').onclick = async () => { try { await navigator.clipboard.writeText(location.origin + location.pathname + '?invite=' + S.challenge.code); toast('Invite link copied'); } catch { toast('Long-press the code to copy'); } };
-    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.challenge = null; S.daily = {}; S.weekly = {}; S.draft = {}; S.board = null; S.day = today(); S.tab = 'today'; });
+    document.getElementById('editDates').onclick = () => {
+      const start = S.challenge.start_date || today();
+      const end = S.challenge.end_date || addDays(start, 27);
+      S.editModal = { step: 'edit', start, end, err: '' };
+      render();
+    };
+    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.challenge = null; S.editModal = null; S.daily = {}; S.weekly = {}; S.draft = {}; S.board = null; S.day = today(); S.tab = 'today'; });
+  }
+  if (S.editModal) {
+    document.getElementById('modalBg').onclick = e => { if (e.target.id === 'modalBg') { S.editModal = null; render(); } };
+    if (S.editModal.step === 'edit') {
+      const esd = document.getElementById('esd'), eed = document.getElementById('eed');
+      esd.onchange = () => {
+        S.editModal.start = esd.value;
+        eed.min = esd.value;
+        if (eed.value && esd.value && eed.value < esd.value) { eed.value = esd.value; S.editModal.end = esd.value; }
+      };
+      eed.onchange = () => { S.editModal.end = eed.value; };
+      document.getElementById('modalCancel').onclick = () => { S.editModal = null; render(); };
+      document.getElementById('editDatesForm').onsubmit = e => {
+        e.preventDefault();
+        const start = esd.value, end = eed.value;
+        S.editModal.start = start; S.editModal.end = end;
+        if (!start || !end) { S.editModal.err = 'Start date and end date are required'; render(); return; }
+        if (end < start) { S.editModal.err = 'End date must be on or after start date'; render(); return; }
+        if (start === S.challenge.start_date && end === S.challenge.end_date) { S.editModal.err = 'Choose a different start or end date.'; render(); return; }
+        S.editModal = { step: 'confirm', start, end, err: '' };
+        render();
+      };
+    } else {
+      document.getElementById('modalBack').onclick = () => { if (!S.editModal.saving) { S.editModal = { ...S.editModal, step: 'edit', err: '' }; render(); } };
+      document.getElementById('modalConfirm').onclick = () => {
+        if (S.editModal.saving) return;
+        const { start, end } = S.editModal;
+        S.editModal.saving = true; S.editModal.err = ''; render();
+        (async () => {
+          try {
+            S.challenge = await store.updateChallengeDates(start, end);
+            S.day = clampDay(S.day, S.challenge);
+            S.draft = {}; S.board = null; S.editModal = null;
+            toast('Challenge dates updated');
+          } catch (e) {
+            if (S.editModal) { S.editModal.saving = false; S.editModal.err = e.message || 'Could not update dates'; }
+            toast(e.message || 'Could not update dates');
+          }
+          render();
+        })();
+      };
+    }
   }
 }
 
@@ -299,7 +391,8 @@ function scheduleReminder() {
     } else toast('Reminder: log today\'s challenges');
   }, 30000);
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.stage === 'app') loadAll().then(render).catch(() => {}); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.editModal) { S.editModal = null; render(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.stage === 'app') loadAll(true).then(render).catch(() => {}); });
 
 if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch {} }
 boot();
