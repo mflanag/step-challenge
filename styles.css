@@ -47,7 +47,9 @@ h2{font-size:16px;margin:0 0 var(--s3);font-weight:700}
 .weekhead{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:var(--s2)}
 .badge{font-weight:700;font-size:13px;padding:3px 9px;border-radius:99px;background:var(--tint);color:var(--green)}
 .badge.neg{background:var(--neg-tint);color:var(--neg)}.badge.none{background:var(--line);color:var(--muted)}
-input[type=text],input[type=number],input[type=email],input[type=password],input[type=time],input[type=date]{width:100%;font:inherit;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);min-height:46px}
+input[type=text],input[type=number],input[type=email],input[type=password],input[type=time],input[type=date]{display:block;width:100%;max-width:100%;min-width:0;font:inherit;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);min-height:46px;-webkit-appearance:none;appearance:none}
+input[type=time],input[type=date]{text-align:left;line-height:1.2}
+input[type=time]::-webkit-date-and-time-value,input[type=date]::-webkit-date-and-time-value{text-align:left}
 input:focus-visible,button:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
 label{display:block;font-size:13px;font-weight:700;margin:var(--s3) 0 var(--s1);color:var(--muted)}
 .btn{font:inherit;font-weight:700;border:0;border-radius:12px;padding:13px var(--s4);background:var(--green);color:#fefce8;cursor:pointer;min-height:48px;width:100%;margin-top:var(--s3)}
