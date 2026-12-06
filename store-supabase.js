@@ -120,11 +120,20 @@ export const store = {
     return rows.map(r => ({ ...r, is_me: r.user_id === uid }));
   },
   async getChallengeHistory() {
-    const [dRes, wRes] = await Promise.all([
-      sb.from('daily_entries').select('user_id, day, workout, reading, water, meditation').eq('challenge_id', cid),
-      sb.from('weekly_steps').select('user_id, week_start, steps').eq('challenge_id', cid),
+    async function fetchAll(buildQuery) {
+      const PAGE = 1000, out = [];
+      for (let from = 0; from < 50000; from += PAGE) {
+        const rows = check(await buildQuery().range(from, from + PAGE - 1));
+        out.push(...rows);
+        if (rows.length < PAGE) break;
+      }
+      return out;
+    }
+    const [daily, weekly] = await Promise.all([
+      fetchAll(() => sb.from('daily_entries').select('user_id, day, workout, reading, water, meditation').eq('challenge_id', cid).order('day').order('user_id')),
+      fetchAll(() => sb.from('weekly_steps').select('user_id, week_start, steps').eq('challenge_id', cid).order('week_start').order('user_id')),
     ]);
-    return { daily: check(dRes), weekly: check(wRes) };
+    return { daily, weekly };
   },
   async getMemberDetail(userId) {
     const [dRes, wRes] = await Promise.all([
