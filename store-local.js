@@ -26,12 +26,21 @@ function seed(name, challengeName = 'Friends Step Challenge', startDate = addDay
   return { challenge, people };
 }
 
+const defaultReminders = () => ({
+  daily_enabled: false,
+  daily_time: '20:30',
+  weekly_enabled: false,
+  weekly_day: 0,
+  weekly_time: '19:00',
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles',
+});
+
 export const store = {
   mode: 'demo',
   needsAuth: false,
   async init() {
     const s = read(); if (s) mem = s;
-    return s ? { challenge: s.challenge, name: s.people.me.name } : { challenge: null };
+    return s ? { challenge: s.challenge, name: s.people.me.name, email: 'demo@example.com' } : { challenge: null };
   },
   async createChallenge(name, displayName, startDate, endDate) {
     if (!startDate || !endDate) throw new Error('Start date and end date are required');
@@ -80,6 +89,24 @@ export const store = {
     const p = read()?.people?.[userId];
     if (!p) throw new Error('Member not found');
     return { daily: { ...p.daily }, weekly: { ...p.weekly } };
+  },
+  async getReminders() {
+    const s = read();
+    return { ...defaultReminders(), ...(s?.reminders || {}) };
+  },
+  async setReminders(r) {
+    const s = read();
+    s.reminders = {
+      ...defaultReminders(),
+      daily_enabled: !!r.daily_enabled,
+      daily_time: r.daily_time || '20:30',
+      weekly_enabled: !!r.weekly_enabled,
+      weekly_day: Number(r.weekly_day ?? 0),
+      weekly_time: r.weekly_time || '19:00',
+      timezone: r.timezone || defaultReminders().timezone,
+    };
+    write(s);
+    return { ...s.reminders };
   },
   async leave() { write(null); mem = null; try { localStorage.removeItem(KEY); } catch {} },
 };

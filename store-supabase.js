@@ -12,6 +12,14 @@ async function myChallenge() {
   return data && data[0] ? { challenge: data[0].challenges, name: data[0].name } : { challenge: null };
 }
 const check = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
+const defaultReminders = () => ({
+  daily_enabled: false,
+  daily_time: '20:30',
+  weekly_enabled: false,
+  weekly_day: 0,
+  weekly_time: '19:00',
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles',
+});
 
 export const store = {
   mode: 'live',
@@ -20,7 +28,8 @@ export const store = {
     const { data } = await sb.auth.getSession();
     if (!data.session) return { signedOut: true };
     uid = data.session.user.id;
-    const r = await myChallenge(); cid = r.challenge?.id ?? null; return r;
+    const r = await myChallenge(); cid = r.challenge?.id ?? null;
+    return { ...r, email: data.session.user.email || '' };
   },
   async signIn(email, password, create, inviteCode, name) {
     if (create) {
@@ -94,6 +103,25 @@ export const store = {
       daily: Object.fromEntries(dRows.map(r => [r.day, r])),
       weekly: Object.fromEntries(wRows.map(r => [r.week_start, r.steps])),
     };
+  },
+  async getReminders() {
+    const rows = check(await sb.from('reminder_prefs').select('*').eq('challenge_id', cid).eq('user_id', uid).limit(1));
+    return rows && rows[0] ? { ...defaultReminders(), ...rows[0] } : defaultReminders();
+  },
+  async setReminders(r) {
+    const row = {
+      challenge_id: cid,
+      user_id: uid,
+      daily_enabled: !!r.daily_enabled,
+      daily_time: r.daily_time || '20:30',
+      weekly_enabled: !!r.weekly_enabled,
+      weekly_day: Number(r.weekly_day ?? 0),
+      weekly_time: r.weekly_time || '19:00',
+      timezone: r.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles',
+      updated_at: new Date().toISOString(),
+    };
+    const data = check(await sb.from('reminder_prefs').upsert(row).select().single());
+    return { ...defaultReminders(), ...data };
   },
   async leave() { await sb.auth.signOut(); uid = cid = null; },
 };

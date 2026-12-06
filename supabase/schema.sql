@@ -35,6 +35,20 @@ create table weekly_steps (
   steps integer not null check (steps >= 0),
   primary key (challenge_id, user_id, week_start)
 );
+create table reminder_prefs (
+  challenge_id uuid references challenges on delete cascade,
+  user_id uuid references auth.users on delete cascade default auth.uid(),
+  daily_enabled boolean not null default false,
+  daily_time text not null default '20:30' check (daily_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  weekly_enabled boolean not null default false,
+  weekly_day smallint not null default 0 check (weekly_day between 0 and 6), -- 0 = Sun .. 6 = Sat
+  weekly_time text not null default '19:00' check (weekly_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  timezone text not null default 'America/Los_Angeles',
+  last_daily_sent date,
+  last_weekly_sent date,
+  updated_at timestamptz not null default now(),
+  primary key (challenge_id, user_id)
+);
 
 create function is_member(cid uuid) returns boolean
 language sql security definer stable set search_path = public as
@@ -63,10 +77,11 @@ $$ select exists (
     and ws <= (current_date + 1)
 ) $$;
 
-alter table challenges    enable row level security;
-alter table members       enable row level security;
-alter table daily_entries enable row level security;
-alter table weekly_steps  enable row level security;
+alter table challenges     enable row level security;
+alter table members        enable row level security;
+alter table daily_entries  enable row level security;
+alter table weekly_steps   enable row level security;
+alter table reminder_prefs enable row level security;
 
 create policy "members read challenge" on challenges for select using (is_member(id));
 create policy "members read members"   on members    for select using (is_member(challenge_id));
@@ -78,6 +93,10 @@ create policy "read weekly" on weekly_steps for select using (is_member(challeng
 create policy "write own weekly" on weekly_steps for all
   using (user_id = auth.uid() and is_member(challenge_id))
   with check (user_id = auth.uid() and is_member(challenge_id) and in_challenge_week(challenge_id, week_start));
+create policy "read own reminders" on reminder_prefs for select using (user_id = auth.uid());
+create policy "write own reminders" on reminder_prefs for all
+  using (user_id = auth.uid() and is_member(challenge_id))
+  with check (user_id = auth.uid() and is_member(challenge_id));
 
 create function create_challenge(
   p_name text,
@@ -174,4 +193,4 @@ $$;
 grant usage on schema public to anon, authenticated;
 
 grant select on public.challenges, public.members to authenticated;
-grant select, insert, update, delete on public.daily_entries, public.weekly_steps to authenticated;
+grant select, insert, update, delete on public.daily_entries, public.weekly_steps, public.reminder_prefs to authenticated;

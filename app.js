@@ -10,13 +10,15 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const nf = n => Number(n).toLocaleString('en-US');
 const sgn = n => (n > 0 ? '+' : '') + n;
 const fmtShort = s => parse(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const challengeRange = ch => ch?.start_date
+  ? (ch.end_date ? `${fmtShort(ch.start_date)} – ${fmtShort(ch.end_date)}` : `Started ${fmtShort(ch.start_date)}`)
+  : '';
 const fmtK = n => n >= 1000 ? (n / 1000).toFixed(n % 1000 === 0 ? 0 : 1) + 'k' : String(n);
 const HABIT_COLORS = { workout: '#14532d', reading: '#2e8b57', water: '#2563eb', meditation: '#ea580c' };
-const mem = {};
-const prefs = {
-  get(k, d) { try { const v = localStorage.getItem('sc-' + k); return v == null ? (mem[k] ?? d) : JSON.parse(v); } catch { return mem[k] ?? d; } },
-  set(k, v) { mem[k] = v; try { localStorage.setItem('sc-' + k, JSON.stringify(v)); } catch {} },
-};
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MON_SUN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const localTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles'; } catch { return 'America/Los_Angeles'; } };
+const defaultReminders = () => ({ daily_enabled: false, daily_time: '20:30', weekly_enabled: false, weekly_day: 0, weekly_time: '19:00', timezone: localTz() });
 const ICON = {
   today: '<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M8 3v4M16 3v4M4 10h16M9 15l2 2 4-4"/></svg>',
   steps: '<svg viewBox="0 0 24 24"><path d="M5 18c0-4 2-6 4-6s3 1 3 4-1 4-3 4-4-.5-4-2zM13 9c0-3 1.5-5 3.5-5S20 6 20 9s-2 5-3.5 5S13 12 13 9z"/></svg>',
@@ -24,7 +26,7 @@ const ICON = {
   me: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg>',
 };
 
-const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', createStart: today(), createEnd: addDays(today(), 27), editModal: null, memberView: null, draft: {}, tab: 'today', day: today(), user: null, challenge: null, daily: {}, weekly: {}, board: null, mode: 'join', err: '', loading: false };
+const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', createStart: today(), createEnd: addDays(today(), 27), editModal: null, memberView: null, draft: {}, tab: 'today', day: today(), user: null, email: '', challenge: null, daily: {}, weekly: {}, reminders: defaultReminders(), board: null, mode: 'join', err: '', loading: false };
 
 function toast(msg) {
   document.querySelector('.toast')?.remove();
@@ -42,15 +44,19 @@ async function boot() {
   try {
     const r = await store.init();
     if (r.signedOut) { S.stage = 'auth'; }
-    else if (!r.challenge) { S.stage = 'join'; }
-    else { S.challenge = r.challenge; S.user = r.name; S.stage = 'app'; await loadAll(); }
+    else if (!r.challenge) { S.email = r.email || ''; S.stage = 'join'; }
+    else { S.challenge = r.challenge; S.user = r.name; S.email = r.email || ''; S.stage = 'app'; await loadAll(); }
   } catch (e) { S.stage = 'auth'; S.err = e.message; }
-  render(); scheduleReminder();
+  render();
 }
 async function loadAll(refreshChallenge = false) {
   if (refreshChallenge) { const ch = await store.getChallenge(); if (ch) S.challenge = ch; }
   S.day = clampDay(S.day, S.challenge);
-  [S.daily, S.weekly] = await Promise.all([store.getDaily(), store.getWeekly()]);
+  [S.daily, S.weekly, S.reminders] = await Promise.all([
+    store.getDaily(),
+    store.getWeekly(),
+    store.getReminders().catch(() => S.reminders),
+  ]);
 }
 
 // ---------- views ----------
@@ -103,8 +109,9 @@ function viewToday() {
   const ended = !!(S.challenge?.end_date && now > S.challenge.end_date);
   S.day = clampDay(S.day, S.challenge, now);
   const canEdit = isValidDay(S.day, S.challenge, now);
-  const prevDisabled = notStarted || !!(minDay && S.day <= minDay);
-  const nextDisabled = notStarted || S.day >= maxDay;
+  const ws = weekStart(S.day);
+  const prevWeekDisabled = notStarted || !!(minDay && ws <= weekStart(minDay));
+  const nextWeekDisabled = notStarted || ws >= weekStart(maxDay);
   const saved = S.daily[S.day]; const f = S.draft[S.day] || saved || {}; const pts = dailyPoints(f);
   const dirty = !!S.draft[S.day] && DAILY.some(c => !!S.draft[S.day][c.key] !== !!(saved || {})[c.key]);
   const btn = !canEdit ? [notStarted ? 'Not open yet' : 'Outside challenge', 'disabled']
@@ -113,16 +120,25 @@ function viewToday() {
     : ['Submitted ✓', 'disabled'];
   const d = parse(S.day); const isToday = S.day === now;
   const label = isToday ? 'Today' : S.day === addDays(now, -1) ? 'Yesterday' : d.toLocaleDateString('en-US', { weekday: 'long' });
-  const ws = weekStart(S.day);
+  const fm = x => parse(x).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const weekLabel = ws === weekStart(now) ? `This week · ${fm(ws)} – ${fm(addDays(ws, 6))}` : `${fm(ws)} – ${fm(addDays(ws, 6))}`;
   const notice = notStarted
     ? `<div class="card notice" data-testid="challenge-notice">Starts <b>${fmtShort(minDay)}</b>. Daily logging opens once the challenge begins.</div>`
     : ended
     ? `<div class="card notice" data-testid="challenge-notice">Challenge ended <b>${fmtShort(S.challenge.end_date)}</b>. You can still update days within the challenge.</div>`
     : '';
   return `${notice}<div class="daynav">
-    <button class="iconbtn" id="prev" aria-label="Previous day" ${prevDisabled ? 'disabled' : ''}>‹</button>
-    <div class="t"><b>${label}</b><span class="muted">${d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}</span></div>
-    <button class="iconbtn" id="next" aria-label="Next day" ${nextDisabled ? 'disabled' : ''}>›</button></div>
+    <button class="iconbtn" id="prevWeek" aria-label="Previous week" data-testid="btn-prev-week" ${prevWeekDisabled ? 'disabled' : ''}>‹</button>
+    <div class="t"><b>${label}, ${fm(S.day)}</b><span class="muted">${weekLabel}</span></div>
+    <button class="iconbtn" id="nextWeek" aria-label="Next week" data-testid="btn-next-week" ${nextWeekDisabled ? 'disabled' : ''}>›</button></div>
+  <div class="daycircles" role="group" aria-label="Days of the week">${MON_SUN.map((abbr, i) => {
+    const dd = addDays(ws, i);
+    const valid = isValidDay(dd, S.challenge, now);
+    const selected = dd === S.day;
+    const done = inChallengeDay(dd, S.challenge) && dailyPoints(S.daily[dd]) > 0;
+    const isNow = dd === now;
+    return `<button type="button" class="daydot${selected ? ' sel' : ''}${done ? ' done' : ''}${isNow ? ' now' : ''}" data-day="${dd}" ${valid ? '' : 'disabled'} aria-pressed="${selected}" aria-label="${abbr}, ${fm(dd)}" data-testid="day-${dd}">${abbr}</button>`;
+  }).join('')}</div>
   ${DAILY.map(c => `<button class="chal" data-key="${c.key}" aria-pressed="${!!f[c.key]}" ${canEdit ? '' : 'disabled'} data-testid="daily-${c.key}">
       <span class="box" aria-hidden="true">✓</span><span class="grow"><b>${c.label}</b><span class="muted">${c.hint}</span></span><span class="pts num">+${c.pts}</span></button>`).join('')}
   <div class="total"><span class="muted">Points for this day</span><b class="num" data-testid="day-total">${pts}<span class="muted" style="font-size:14px;font-weight:500"> / ${MAX_DAILY}</span></b></div>
@@ -324,11 +340,12 @@ function viewMemberDetail() {
   }
   const avgSteps = totals.weeks_logged ? Math.round(totalSteps / totals.weeks_logged) : 0;
 
+  const range = challengeRange(S.challenge);
   return `${topBar}
   <div class="card" data-testid="member-summary">
     <div class="row" style="margin-bottom:var(--s3)">
       <span class="pos-lg p${m.rank}">#${m.rank}</span>
-      <div class="grow"><h2 style="margin:0">${esc(m.name)}${m.is_me ? ' (you)' : ''}</h2><span class="muted">${esc(S.challenge.name)}</span></div>
+      <div class="grow"><h2 style="margin:0">${esc(m.name)}${m.is_me ? ' (you)' : ''}</h2><span class="muted">${esc(range || S.challenge.name)}</span></div>
       <span class="tot-lg num">${totals.total}<small> pts</small></span>
     </div>
     <div class="stats3">
@@ -345,8 +362,9 @@ function viewBoard() {
   if (S.memberView) return viewMemberDetail();
   if (!S.board) return '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
   const rows = [...S.board].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+  const range = challengeRange(S.challenge);
   let rank = 0, prev = null;
-  return `<div class="weekhead"><h2 style="margin:0">Standings</h2><button class="btn alt sm" id="refresh" data-testid="btn-refresh">Refresh</button></div>
+  return `<div class="weekhead" style="align-items:center"><div><h2 style="margin:0">Standings</h2>${range ? `<div class="muted" style="font-size:13px" data-testid="board-dates">${esc(range)}</div>` : ''}</div><button class="btn alt sm" id="refresh" data-testid="btn-refresh">Refresh</button></div>
   ${rows.map((r, i) => { if (r.total !== prev) rank = i + 1; prev = r.total;
     return `<button type="button" class="rank p${rank} ${r.is_me ? 'me' : ''}" data-member="${esc(r.user_id)}" data-rank="${rank}" data-testid="rank-${i}"><span class="pos">${rank}</span>
     <div class="grow"><b>${esc(r.name)}${r.is_me ? ' (you)' : ''}</b><div class="sub num">${r.daily_points} daily · ${sgn(r.step_points)} steps · ${r.weeks_logged} wk logged</div></div>
@@ -355,11 +373,9 @@ function viewBoard() {
 }
 
 function viewMe() {
-  const rem = prefs.get('remind', { on: false, time: '20:30' });
-  const perm = 'Notification' in window ? Notification.permission : 'unsupported';
-  const range = S.challenge.start_date
-    ? (S.challenge.end_date ? `${fmtShort(S.challenge.start_date)} – ${fmtShort(S.challenge.end_date)}` : `Started ${fmtShort(S.challenge.start_date)}`)
-    : 'No dates set';
+  const rem = S.reminders || defaultReminders();
+  const tz = rem.timezone || localTz();
+  const range = challengeRange(S.challenge) || 'No dates set';
   return `<div class="card"><h2>${esc(S.user)}</h2><span class="muted">${esc(S.challenge.name)}</span>
     <label>Invite code (share the link below)</label><div class="code" data-testid="invite-code">${esc(S.challenge.code)}</div>
     <button class="btn alt" id="copy">Copy invite link</button></div>
@@ -367,12 +383,19 @@ function viewMe() {
     <div style="font-weight:700" data-testid="challenge-dates">${esc(range)}</div>
     <p class="muted" style="margin:8px 0 0;font-size:13px">Any member can edit the start and end dates for everyone. Scoring rules cannot be changed.</p>
     <button class="btn alt" id="editDates" data-testid="btn-edit-dates">Edit challenge dates</button></div>
-  <div class="card"><h2>Daily reminder</h2>
-    <div class="toggle"><span>Remind me to log my day</span><input type="checkbox" class="sw" id="remOn" ${rem.on ? 'checked' : ''} aria-label="Daily reminder" data-testid="toggle-reminder"></div>
-    <label for="remTime">Time</label><input type="time" id="remTime" value="${rem.time}">
-    <p class="muted" style="margin:12px 0 0">${perm === 'denied' ? 'Notifications are blocked for this app in iOS Settings.' :
-      perm === 'unsupported' ? 'Add the app to your Home Screen first, then reopen it to enable reminders.' :
-      'Reminders fire while the app is open or recently active. For a guaranteed alarm, also add an iOS Shortcuts or Reminders alert.'}</p></div>
+  <div class="card" data-testid="card-reminders"><h2>Email reminders</h2>
+    ${S.email ? `<div class="muted" style="margin-bottom:var(--s2);font-size:13px">Sent to <b>${esc(S.email)}</b></div>` : ''}
+    <div class="toggle"><span>Daily challenge reminder</span><input type="checkbox" class="sw" id="remDailyOn" ${rem.daily_enabled ? 'checked' : ''} aria-label="Daily email reminder" data-testid="toggle-daily-reminder"></div>
+    ${rem.daily_enabled ? `<label for="remDailyTime">Daily time</label><input type="time" id="remDailyTime" value="${esc(rem.daily_time)}" data-testid="input-daily-time">` : ''}
+    <hr class="sep">
+    <div class="toggle"><span>Weekly steps reminder</span><input type="checkbox" class="sw" id="remWeeklyOn" ${rem.weekly_enabled ? 'checked' : ''} aria-label="Weekly email reminder" data-testid="toggle-weekly-reminder"></div>
+    ${rem.weekly_enabled ? `<div class="grid2">
+      <div><label for="remWeeklyDay">Day</label><select id="remWeeklyDay" data-testid="select-weekly-day">${WEEKDAYS.map((d, i) => `<option value="${i}" ${Number(rem.weekly_day) === i ? 'selected' : ''}>${d}</option>`).join('')}</select></div>
+      <div><label for="remWeeklyTime">Time</label><input type="time" id="remWeeklyTime" value="${esc(rem.weekly_time)}" data-testid="input-weekly-time"></div>
+    </div>` : ''}
+    <p class="muted" style="margin:12px 0 0;font-size:13px">${live
+      ? `Timezone: ${esc(tz)}. Emails are sent hourly after your chosen time and skipped if you already logged or outside the challenge dates.`
+      : 'Demo mode saves reminder preferences locally; real emails are sent in live mode.'}</p></div>
   <button class="btn danger" id="leave" data-testid="btn-leave">${live ? 'Sign out' : 'Reset demo'}</button>`;
 }
 
@@ -416,7 +439,7 @@ function viewEditModal() {
     </form></div></div>`;
 }
 
-const TABS = [['today', 'Today'], ['steps', 'Steps'], ['board', 'Leaderboard'], ['me', 'Me']];
+const TABS = [['today', 'Daily Challenges'], ['steps', 'Steps'], ['board', 'Leaderboard'], ['me', 'Me']];
 function render() {
   const keep = document.activeElement?.id;
   if (S.stage === 'auth') { $app.innerHTML = viewAuth(); bindAuth(); return; }
@@ -442,6 +465,7 @@ function bindAuth() {
     const code = up ? form.inv.value.trim().toUpperCase() : ''; const name = up ? form.nm.value.trim() : '';
     if (up) { S.invite = code; S.pendingName = name; }
     guard(async () => { const r = await store.signIn(form.em.value, form.pw.value, up, code, name);
+      S.email = r.email || form.em.value.trim();
       if (!r.challenge) S.stage = 'join'; else { S.challenge = r.challenge; S.user = r.name; S.stage = 'app'; await loadAll(); } }); };
 }
 function bindJoin() {
@@ -497,8 +521,18 @@ function bindApp() {
     if (S.tab === 'board') guard(loadBoard);
   });
   if (S.tab === 'today') {
-    document.getElementById('prev').onclick = () => { const d = addDays(S.day, -1); if (isValidDay(d, S.challenge)) { S.day = d; render(); } };
-    document.getElementById('next').onclick = () => { const d = addDays(S.day, 1); if (isValidDay(d, S.challenge)) { S.day = d; render(); } };
+    document.getElementById('prevWeek').onclick = () => {
+      const target = clampDay(addDays(S.day, -7), S.challenge);
+      if (isValidDay(target, S.challenge) && weekStart(target) < weekStart(S.day)) { S.day = target; render(); }
+    };
+    document.getElementById('nextWeek').onclick = () => {
+      const target = clampDay(addDays(S.day, 7), S.challenge);
+      if (isValidDay(target, S.challenge) && weekStart(target) > weekStart(S.day)) { S.day = target; render(); }
+    };
+    document.querySelectorAll('[data-day]').forEach(b => b.onclick = () => {
+      const dd = b.dataset.day;
+      if (isValidDay(dd, S.challenge)) { S.day = dd; render(); }
+    });
     document.querySelectorAll('[data-key]').forEach(b => b.onclick = () => {
       const day = S.day; if (!isValidDay(day, S.challenge)) return;
       const f = { ...(S.draft[day] || S.daily[day] || {}) }; f[b.dataset.key] = !f[b.dataset.key];
@@ -528,12 +562,27 @@ function bindApp() {
     document.querySelectorAll('[data-member]').forEach(b => b.onclick = () => openMember(b.dataset.member, Number(b.dataset.rank)));
   }
   if (S.tab === 'me') {
-    const save = () => { prefs.set('remind', { on: document.getElementById('remOn').checked, time: document.getElementById('remTime').value || '20:30' }); };
-    document.getElementById('remOn').onchange = async e => {
-      if (e.target.checked && 'Notification' in window && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch {} }
-      save(); render(); toast(e.target.checked ? 'Reminder on' : 'Reminder off');
+    const saveRem = (patch, msg) => {
+      const prev = S.reminders;
+      const next = { ...prev, ...patch, timezone: localTz() };
+      S.reminders = next;
+      render();
+      (async () => {
+        try {
+          S.reminders = await store.setReminders(next);
+          toast(msg);
+        } catch (e) {
+          S.reminders = prev;
+          toast(e.message || 'Could not save reminder settings');
+        }
+        render();
+      })();
     };
-    document.getElementById('remTime').onchange = () => { save(); toast('Time saved'); };
+    document.getElementById('remDailyOn').onchange = e => saveRem({ daily_enabled: e.target.checked }, e.target.checked ? 'Daily email reminder on' : 'Daily email reminder off');
+    document.getElementById('remDailyTime')?.addEventListener('change', e => saveRem({ daily_time: e.target.value || '20:30' }, 'Daily reminder time saved'));
+    document.getElementById('remWeeklyOn').onchange = e => saveRem({ weekly_enabled: e.target.checked }, e.target.checked ? 'Weekly email reminder on' : 'Weekly email reminder off');
+    document.getElementById('remWeeklyDay')?.addEventListener('change', e => saveRem({ weekly_day: Number(e.target.value) }, 'Weekly reminder day saved'));
+    document.getElementById('remWeeklyTime')?.addEventListener('change', e => saveRem({ weekly_time: e.target.value || '19:00' }, 'Weekly reminder time saved'));
     document.getElementById('copy').onclick = async () => { try { await navigator.clipboard.writeText(location.origin + location.pathname + '?invite=' + S.challenge.code); toast('Invite link copied'); } catch { toast('Long-press the code to copy'); } };
     document.getElementById('editDates').onclick = () => {
       const start = S.challenge.start_date || today();
@@ -541,7 +590,7 @@ function bindApp() {
       S.editModal = { step: 'edit', start, end, err: '' };
       render();
     };
-    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.challenge = null; S.editModal = null; S.memberView = null; S.daily = {}; S.weekly = {}; S.draft = {}; S.board = null; S.day = today(); S.tab = 'today'; });
+    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.challenge = null; S.email = ''; S.reminders = defaultReminders(); S.editModal = null; S.memberView = null; S.daily = {}; S.weekly = {}; S.draft = {}; S.board = null; S.day = today(); S.tab = 'today'; });
   }
   if (S.editModal) {
     document.getElementById('modalBg').onclick = e => { if (e.target.id === 'modalBg') { S.editModal = null; render(); } };
@@ -587,22 +636,6 @@ function bindApp() {
   }
 }
 
-// ---------- reminders (best effort; real background push needs a server) ----------
-let lastFired = '';
-function scheduleReminder() {
-  setInterval(async () => {
-    const r = prefs.get('remind', { on: false }); if (!r.on || S.stage !== 'app') return;
-    const now = new Date(); const hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
-    const key = today() + hm;
-    if (hm < r.time || lastFired.startsWith(today()) || !isValidDay(today(), S.challenge) || dailyPoints(S.daily[today()]) >= MAX_DAILY) return;
-    lastFired = key;
-    if ('Notification' in window && Notification.permission === 'granted') {
-      const reg = await navigator.serviceWorker?.getRegistration?.();
-      const opts = { body: 'Log today\'s challenges before bed.', icon: 'icons/icon-192.png' };
-      if (reg) reg.showNotification('Step Challenge', opts); else new Notification('Step Challenge', opts);
-    } else toast('Reminder: log today\'s challenges');
-  }, 30000);
-}
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.editModal) { S.editModal = null; render(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.stage === 'app') loadAll(true).then(render).catch(() => {}); });
 

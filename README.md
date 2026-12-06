@@ -17,9 +17,19 @@ Static PWA, no build step. Runs in demo mode until you add Supabase keys.
 Defined in `scoring.js` (client) and the `leaderboard()` function in `schema.sql` (what the leaderboard uses). Change both together.
 
 ## Known limits / next steps
-- Reminders fire only while the app is open or recently active. Reliable background push needs web push (VAPID keys plus a Supabase Edge Function on a schedule).
 - iOS keeps Home Screen app storage separate from Safari, so sign in with email and password inside the installed app.
 - Automated steps (Apple Health, Garmin) would replace the weekly entry later; `weekly_steps` stays as the source of truth.
+
+## Email reminders (daily & weekly)
+1. Run `supabase/migrate-email-reminders.sql` in Supabase > SQL Editor (included in `schema.sql` for fresh setups).
+2. Create a free account at resend.com, verify a sender domain (or use Resend's test sender for your own email), and create an API key.
+3. In your GitHub repo: **Settings > Secrets and variables > Actions**, add:
+   - `SUPABASE_URL`: your Supabase Project URL
+   - `SUPABASE_SERVICE_ROLE_KEY`: your Supabase `service_role` secret key (Project Settings > API)
+   - `RESEND_API_KEY`: your Resend API key
+   - `REMINDER_FROM_EMAIL` *(optional)*: e.g. `Step Challenge <reminders@yourdomain.com>`
+   - `APP_URL` *(optional)*: your GitHub Pages URL (defaults to `https://mflanag.github.io/step-challenge/`)
+4. `.github/workflows/send-reminders.yml` runs hourly (and can be triggered manually via **Actions > Send Email Reminders > Run workflow**). Users toggle daily and weekly email reminders in the **Me** tab.
 
 ## Invite-only
 Run `supabase/invite-only.sql`. Your first account signs up with the founder code, then creates the challenge. From the Me tab, copy the invite link and send it to friends; the link opens the sign-up screen with the code filled in. Existing accounts just sign in. Open invite links in Safari, then add to Home Screen and sign in once inside the installed app.

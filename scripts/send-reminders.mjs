@@ -1,0 +1,245 @@
+import { pathToFileURL } from 'node:url';
+import { addDays, weekStart, parse, inChallengeDay, inChallengeWeek } from '../scoring.js';
+
+const DOW_MAP = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+export function localNow(date = new Date(), timeZone = 'America/Los_Angeles') {
+  let tz = timeZone || 'America/Los_Angeles';
+  let fmt;
+  try {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      weekday: 'short',
+      hourCycle: 'h23',
+    });
+  } catch {
+    tz = 'America/Los_Angeles';
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      weekday: 'short',
+      hourCycle: 'h23',
+    });
+  }
+  const parts = Object.fromEntries(fmt.formatToParts(date).map(p => [p.type, p.value]));
+  const hour = parts.hour === '24' ? '00' : parts.hour;
+  return {
+    dateStr: `${parts.year}-${parts.month}-${parts.day}`,
+    timeStr: `${hour}:${parts.minute}`,
+    dow: DOW_MAP[parts.weekday] ?? 0,
+    timeZone: tz,
+  };
+}
+
+export function shouldSendDaily(pref, challenge, nowParts, hasLoggedToday) {
+  if (!pref?.daily_enabled || !challenge) return false;
+  if (pref.last_daily_sent === nowParts.dateStr) return false;
+  if (nowParts.timeStr < (pref.daily_time || '20:30')) return false;
+  if (!inChallengeDay(nowParts.dateStr, challenge)) return false;
+  return !hasLoggedToday;
+}
+
+export function targetWeeklyReminderWeek(pref, challenge, nowParts, loggedWeeksSet) {
+  if (!pref?.weekly_enabled || !challenge) return null;
+  if (nowParts.dow !== Number(pref.weekly_day ?? 0)) return null;
+  if (nowParts.timeStr < (pref.weekly_time || '19:00')) return null;
+  if (pref.last_weekly_sent === nowParts.dateStr) return null;
+
+  const curWeek = weekStart(nowParts.dateStr);
+  const prevWeek = addDays(curWeek, -7);
+
+  // On Monday, prioritize reminding about the week that just finished yesterday if unlogged.
+  if (nowParts.dow === 1 && inChallengeWeek(prevWeek, challenge) && !loggedWeeksSet.has(prevWeek)) {
+    return prevWeek;
+  }
+  if (inChallengeWeek(curWeek, challenge) && !loggedWeeksSet.has(curWeek)) {
+    return curWeek;
+  }
+  return null;
+}
+
+const fmtShort = s => parse(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function makeClient(supabaseUrl, serviceRoleKey) {
+  const base = supabaseUrl.replace(/\/$/, '');
+  const headers = {
+    apikey: serviceRoleKey,
+    Authorization: `Bearer ${serviceRoleKey}`,
+    'Content-Type': 'application/json',
+  };
+  return {
+    async rest(path, opts = {}) {
+      const res = await fetch(`${base}/rest/v1/${path}`, {
+        ...opts,
+        headers: { ...headers, ...(opts.headers || {}) },
+      });
+      if (!res.ok) throw new Error(`Supabase REST ${path} (${res.status}): ${await res.text()}`);
+      return res.status === 204 ? null : res.json();
+    },
+    async authUser(userId) {
+      const res = await fetch(`${base}/auth/v1/admin/users/${encodeURIComponent(userId)}`, { headers });
+      if (!res.ok) throw new Error(`Supabase Auth user ${userId} (${res.status}): ${await res.text()}`);
+      return res.json();
+    },
+  };
+}
+
+async function sendEmail({ apiKey, from, to, subject, text, html, dryRun }) {
+  if (dryRun) {
+    console.log(`[dry-run] Would send to ${to}: "${subject}"`);
+    return;
+  }
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ from, to: [to], subject, text, html }),
+  });
+  if (!res.ok) throw new Error(`Resend API (${res.status}): ${await res.text()}`);
+}
+
+function buildDailyEmail(name, challengeName, dateStr, appUrl) {
+  const label = fmtShort(dateStr);
+  const subject = `Daily reminder: log your challenges for ${label}`;
+  const text = `Hi ${name},\n\nDon't forget to log today's daily challenges (${label}) for ${challengeName}.\n\nOpen Step Challenge: ${appUrl}\n\nYou can adjust or turn off email reminders anytime in the Me tab.`;
+  const html = `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;color:#14231a;line-height:1.5">
+    <h2 style="color:#14532d;margin:0 0 12px">Daily Challenge Reminder</h2>
+    <p>Hi ${esc(name)},</p>
+    <p>Don't forget to log your daily challenges for <b>${esc(label)}</b> in <b>${esc(challengeName)}</b>.</p>
+    <p style="margin:20px 0"><a href="${esc(appUrl)}" style="display:inline-block;background:#14532d;color:#fefce8;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700">Log today's challenges</a></p>
+    <p style="color:#66705f;font-size:13px">Manage or turn off email reminders in the Me tab.</p>
+  </div>`;
+  return { subject, text, html };
+}
+
+function buildWeeklyEmail(name, challengeName, weekStartStr, appUrl) {
+  const range = `${fmtShort(weekStartStr)} – ${fmtShort(addDays(weekStartStr, 6))}`;
+  const subject = `Weekly reminder: enter your steps for ${range}`;
+  const text = `Hi ${name},\n\nTime to log your weekly step total for ${range} in ${challengeName}.\n\nOpen Step Challenge: ${appUrl}\n\nYou can adjust or turn off email reminders anytime in the Me tab.`;
+  const html = `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;color:#14231a;line-height:1.5">
+    <h2 style="color:#14532d;margin:0 0 12px">Weekly Steps Reminder</h2>
+    <p>Hi ${esc(name)},</p>
+    <p>Don't forget to enter your weekly step total for <b>${esc(range)}</b> in <b>${esc(challengeName)}</b>.</p>
+    <p style="margin:20px 0"><a href="${esc(appUrl)}" style="display:inline-block;background:#14532d;color:#fefce8;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:700">Enter weekly steps</a></p>
+    <p style="color:#66705f;font-size:13px">Manage or turn off email reminders in the Me tab.</p>
+  </div>`;
+  return { subject, text, html };
+}
+
+export async function run() {
+  const dryRun = process.argv.includes('--dry-run');
+  const supabaseUrl = (process.env.SUPABASE_URL || '').trim();
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const from = (process.env.REMINDER_FROM_EMAIL || '').trim() || 'Step Challenge <onboarding@resend.dev>';
+  const appUrl = (process.env.APP_URL || '').trim() || 'https://mflanag.github.io/step-challenge/';
+
+  const missing = [];
+  if (!supabaseUrl) missing.push('SUPABASE_URL');
+  if (!serviceKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (!dryRun && !resendKey) missing.push('RESEND_API_KEY');
+  if (missing.length) {
+    console.log(`::warning::Skipping email reminders because required secrets are not configured: ${missing.join(', ')}`);
+    return;
+  }
+
+  const sb = makeClient(supabaseUrl, serviceKey);
+  const prefs = await sb.rest('reminder_prefs?or=(daily_enabled.eq.true,weekly_enabled.eq.true)&select=*,challenges(id,name,start_date,end_date)');
+
+  const now = new Date();
+  const emailCache = new Map();
+  let dailySent = 0, weeklySent = 0, errors = 0;
+
+  async function getUserEmail(userId) {
+    if (!emailCache.has(userId)) {
+      const u = await sb.authUser(userId);
+      emailCache.set(userId, u?.email || '');
+    }
+    return emailCache.get(userId);
+  }
+
+  for (const pref of prefs || []) {
+    const ch = pref.challenges;
+    if (!ch) continue;
+    const nowParts = localNow(now, pref.timezone);
+
+    const dailyCandidate = pref.daily_enabled
+      && pref.last_daily_sent !== nowParts.dateStr
+      && nowParts.timeStr >= (pref.daily_time || '20:30')
+      && inChallengeDay(nowParts.dateStr, ch);
+
+    const weeklyCandidate = pref.weekly_enabled
+      && nowParts.dow === Number(pref.weekly_day ?? 0)
+      && nowParts.timeStr >= (pref.weekly_time || '19:00')
+      && pref.last_weekly_sent !== nowParts.dateStr;
+
+    if (!dailyCandidate && !weeklyCandidate) continue;
+
+    try {
+      const [memberRows, to] = await Promise.all([
+        sb.rest(`members?challenge_id=eq.${encodeURIComponent(pref.challenge_id)}&user_id=eq.${encodeURIComponent(pref.user_id)}&select=name&limit=1`),
+        getUserEmail(pref.user_id),
+      ]);
+      const name = memberRows?.[0]?.name || 'there';
+      if (!to) continue;
+
+      if (dailyCandidate) {
+        const dRows = await sb.rest(
+          `daily_entries?challenge_id=eq.${encodeURIComponent(pref.challenge_id)}&user_id=eq.${encodeURIComponent(pref.user_id)}&day=eq.${encodeURIComponent(nowParts.dateStr)}&select=day&limit=1`
+        );
+        if (shouldSendDaily(pref, ch, nowParts, dRows.length > 0)) {
+          const msg = buildDailyEmail(name, ch.name, nowParts.dateStr, appUrl);
+          await sendEmail({ apiKey: resendKey, from, to, ...msg, dryRun });
+          if (!dryRun) {
+            await sb.rest(
+              `reminder_prefs?challenge_id=eq.${encodeURIComponent(pref.challenge_id)}&user_id=eq.${encodeURIComponent(pref.user_id)}`,
+              { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ last_daily_sent: nowParts.dateStr }) }
+            );
+          }
+          dailySent++;
+        }
+      }
+
+      if (weeklyCandidate) {
+        const wRows = await sb.rest(
+          `weekly_steps?challenge_id=eq.${encodeURIComponent(pref.challenge_id)}&user_id=eq.${encodeURIComponent(pref.user_id)}&select=week_start`
+        );
+        const loggedWeeks = new Set((wRows || []).map(r => r.week_start));
+        const targetWeek = targetWeeklyReminderWeek(pref, ch, nowParts, loggedWeeks);
+        if (targetWeek) {
+          const msg = buildWeeklyEmail(name, ch.name, targetWeek, appUrl);
+          await sendEmail({ apiKey: resendKey, from, to, ...msg, dryRun });
+          if (!dryRun) {
+            await sb.rest(
+              `reminder_prefs?challenge_id=eq.${encodeURIComponent(pref.challenge_id)}&user_id=eq.${encodeURIComponent(pref.user_id)}`,
+              { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ last_weekly_sent: nowParts.dateStr }) }
+            );
+          }
+          weeklySent++;
+        }
+      }
+    } catch (e) {
+      errors++;
+      console.error(`Error processing user ${pref.user_id}:`, e.message);
+    }
+  }
+
+  console.log(`Checked ${(prefs || []).length} reminder preference(s); sent ${dailySent} daily and ${weeklySent} weekly email(s).`);
+  if (errors > 0) process.exitCode = 1;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  run().catch(e => { console.error(e); process.exitCode = 1; });
+}
