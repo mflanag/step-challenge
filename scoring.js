@@ -38,3 +38,55 @@ export const today = () => fmt(new Date());
 export function weekStart(s) {
   const d = parse(s); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); return fmt(d);
 }
+export const isMonday = s => (parse(s).getDay() + 6) % 7 === 0;
+
+export function isValidDay(day, challenge, now = today()) {
+  if (!day || day > now) return false;
+  if (challenge?.start_date && day < challenge.start_date) return false;
+  if (challenge?.end_date && day > challenge.end_date) return false;
+  return true;
+}
+
+export function isValidWeek(ws, challenge, now = today()) {
+  if (!ws || !isMonday(ws) || ws > weekStart(now)) return false;
+  if (challenge?.start_date && ws < challenge.start_date) return false;
+  if (challenge?.end_date && addDays(ws, 6) > challenge.end_date) return false;
+  return true;
+}
+
+export function clampDay(day, challenge, now = today()) {
+  const min = challenge?.start_date || null;
+  const max = challenge?.end_date && challenge.end_date < now ? challenge.end_date : now;
+  if (min && max < min) return min;
+  if (day > max) return max;
+  if (min && day < min) return min;
+  return day;
+}
+
+export function firstChallengeWeek(challenge) {
+  if (!challenge?.start_date) return null;
+  let first = weekStart(challenge.start_date);
+  if (first < challenge.start_date) first = addDays(first, 7);
+  if (challenge.end_date && addDays(first, 6) > challenge.end_date) return null;
+  return first;
+}
+
+export function challengeWeeks(challenge, now = today()) {
+  const cur = weekStart(now);
+  let maxMon = cur;
+  if (challenge?.end_date) {
+    let last = weekStart(challenge.end_date);
+    if (addDays(last, 6) > challenge.end_date) last = addDays(last, -7);
+    if (last < maxMon) maxMon = last;
+  }
+  if (!challenge?.start_date) {
+    const out = [];
+    for (let i = 0; i < 8; i++) out.push(addDays(maxMon, -7 * i));
+    return out;
+  }
+  const first = firstChallengeWeek(challenge);
+  if (!first || maxMon < first) return [];
+  const out = [];
+  for (let ws = maxMon; ws >= first; ws = addDays(ws, -7)) out.push(ws);
+  return out;
+}

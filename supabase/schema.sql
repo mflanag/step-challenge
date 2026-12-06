@@ -6,8 +6,10 @@ create table challenges (
   name text not null,
   code text unique not null,
   start_date date not null default current_date,
+  end_date date not null default (current_date + 27),
   created_by uuid references auth.users default auth.uid(),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  check (end_date >= start_date)
 );
 create table members (
   challenge_id uuid references challenges on delete cascade,
@@ -38,6 +40,29 @@ create function is_member(cid uuid) returns boolean
 language sql security definer stable set search_path = public as
 $$ select exists (select 1 from members where challenge_id = cid and user_id = auth.uid()) $$;
 
+-- Allow +1 day over UTC current_date so positive-offset timezones are never blocked on their local "today";
+-- the client strictly enforces local today().
+create function in_challenge_day(cid uuid, d date) returns boolean
+language sql security definer stable set search_path = public as
+$$ select exists (
+  select 1 from challenges c
+  where c.id = cid
+    and d >= c.start_date
+    and (c.end_date is null or d <= c.end_date)
+    and d <= (current_date + 1)
+) $$;
+
+create function in_challenge_week(cid uuid, ws date) returns boolean
+language sql security definer stable set search_path = public as
+$$ select exists (
+  select 1 from challenges c
+  where c.id = cid
+    and extract(isodow from ws) = 1
+    and ws >= c.start_date
+    and (c.end_date is null or (ws + 6) <= c.end_date)
+    and ws <= (current_date + 1)
+) $$;
+
 alter table challenges    enable row level security;
 alter table members       enable row level security;
 alter table daily_entries enable row level security;
@@ -47,17 +72,30 @@ create policy "members read challenge" on challenges for select using (is_member
 create policy "members read members"   on members    for select using (is_member(challenge_id));
 create policy "read daily"  on daily_entries for select using (is_member(challenge_id));
 create policy "write own daily"  on daily_entries for all
-  using (user_id = auth.uid()) with check (user_id = auth.uid() and is_member(challenge_id));
+  using (user_id = auth.uid() and is_member(challenge_id))
+  with check (user_id = auth.uid() and is_member(challenge_id) and in_challenge_day(challenge_id, day));
 create policy "read weekly" on weekly_steps for select using (is_member(challenge_id));
 create policy "write own weekly" on weekly_steps for all
-  using (user_id = auth.uid()) with check (user_id = auth.uid() and is_member(challenge_id));
+  using (user_id = auth.uid() and is_member(challenge_id))
+  with check (user_id = auth.uid() and is_member(challenge_id) and in_challenge_week(challenge_id, week_start));
 
-create function create_challenge(p_name text, p_display_name text) returns challenges
+create function create_challenge(
+  p_name text,
+  p_display_name text,
+  p_start_date date default current_date,
+  p_end_date date default (current_date + 27)
+) returns challenges
 language plpgsql security definer set search_path = public as $$
 declare c challenges;
 begin
-  insert into challenges (name, code)
-  values (p_name, upper(substr(md5(random()::text || clock_timestamp()::text), 1, 6)))
+  if p_start_date is null or p_end_date is null then
+    raise exception 'Start date and end date are required';
+  end if;
+  if p_end_date < p_start_date then
+    raise exception 'End date must be on or after start date';
+  end if;
+  insert into challenges (name, code, start_date, end_date)
+  values (p_name, upper(substr(md5(random()::text || clock_timestamp()::text), 1, 6)), p_start_date, p_end_date)
   returning * into c;
   insert into members (challenge_id, user_id, name) values (c.id, auth.uid(), p_display_name);
   return c;
@@ -97,4 +135,4 @@ $$;
 grant usage on schema public to anon, authenticated;
 
 grant select on public.challenges, public.members to authenticated;
-grant select, insert, update, delete on public.daily_entries, public.weekly_steps to authenticated;Friends Step
+grant select, insert, update, delete on public.daily_entries, public.weekly_steps to authenticated;

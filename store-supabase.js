@@ -7,7 +7,7 @@ const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 let uid = null, cid = null;
 
 async function myChallenge() {
-  const { data, error } = await sb.from('members').select('name, challenges(id, name, code)').eq('user_id', uid).limit(1);
+  const { data, error } = await sb.from('members').select('name, challenges(id, name, code, start_date, end_date)').eq('user_id', uid).limit(1);
   if (error) throw error;
   return data && data[0] ? { challenge: data[0].challenges, name: data[0].name } : { challenge: null };
 }
@@ -34,8 +34,13 @@ export const store = {
     }
     return this.init();
   },
-  async createChallenge(name, displayName) {
-    const row = check(await sb.rpc('create_challenge', { p_name: name, p_display_name: displayName }));
+  async createChallenge(name, displayName, startDate, endDate) {
+    const row = check(await sb.rpc('create_challenge', {
+      p_name: name,
+      p_display_name: displayName,
+      p_start_date: startDate,
+      p_end_date: endDate,
+    }));
     cid = row.id; return row;
   },
   async joinChallenge(code, displayName) {
@@ -43,7 +48,10 @@ export const store = {
     cid = row.id; return row;
   },
   async getDaily(from, to) {
-    const rows = check(await sb.from('daily_entries').select('*').eq('challenge_id', cid).eq('user_id', uid).gte('day', from).lte('day', to));
+    let q = sb.from('daily_entries').select('*').eq('challenge_id', cid).eq('user_id', uid);
+    if (from) q = q.gte('day', from);
+    if (to) q = q.lte('day', to);
+    const rows = check(await q);
     return Object.fromEntries(rows.map(r => [r.day, r]));
   },
   async setDaily(day, f) {

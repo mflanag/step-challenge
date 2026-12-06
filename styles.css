@@ -34,6 +34,11 @@ h2{font-size:16px;margin:0 0 var(--s3);font-weight:700}
 .chal[aria-pressed=true]{background:var(--tint);border-color:var(--green-2)}
 .chal[aria-pressed=true] .box{background:var(--green);border-color:var(--green);color:#fff}
 .chal[aria-pressed=true] .pts{color:var(--green)}
+.chal:disabled{opacity:.55;cursor:not-allowed}
+.notice{background:var(--tint);border-color:transparent;font-size:14px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--s3)}
+.grid2>div{min-width:0}
+@media (max-width:380px){.grid2{grid-template-columns:1fr}}
 .total{display:flex;justify-content:space-between;align-items:baseline;padding:var(--s3) var(--s1)}
 .total b{font-size:28px;letter-spacing:-.02em}
 .bar{height:8px;background:var(--line);border-radius:9px;overflow:hidden}
@@ -42,7 +47,7 @@ h2{font-size:16px;margin:0 0 var(--s3);font-weight:700}
 .weekhead{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:var(--s2)}
 .badge{font-weight:700;font-size:13px;padding:3px 9px;border-radius:99px;background:var(--tint);color:var(--green)}
 .badge.neg{background:var(--neg-tint);color:var(--neg)}.badge.none{background:var(--line);color:var(--muted)}
-input[type=text],input[type=number],input[type=email],input[type=password],input[type=time]{width:100%;font:inherit;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);min-height:46px}
+input[type=text],input[type=number],input[type=email],input[type=password],input[type=time],input[type=date]{width:100%;font:inherit;font-size:16px;padding:12px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);min-height:46px}
 input:focus-visible,button:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
 label{display:block;font-size:13px;font-weight:700;margin:var(--s3) 0 var(--s1);color:var(--muted)}
 .btn{font:inherit;font-weight:700;border:0;border-radius:12px;padding:13px var(--s4);background:var(--green);color:#fefce8;cursor:pointer;min-height:48px;width:100%;margin-top:var(--s3)}

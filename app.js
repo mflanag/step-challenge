@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { DAILY, MAX_DAILY, stepPoints, dailyPoints, nextTier, today, addDays, weekStart, parse, TIERS } from './scoring.js';
+import { DAILY, MAX_DAILY, PENALTY, stepPoints, dailyPoints, nextTier, today, addDays, weekStart, parse, TIERS, isValidDay, isValidWeek, clampDay, firstChallengeWeek, challengeWeeks } from './scoring.js';
 
 const live = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
 const { store } = await import(live ? './store-supabase.js' : './store-local.js');
@@ -9,6 +9,7 @@ const $app = document.getElementById('app');
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nf = n => Number(n).toLocaleString('en-US');
 const sgn = n => (n > 0 ? '+' : '') + n;
+const fmtShort = s => parse(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const mem = {};
 const prefs = {
   get(k, d) { try { const v = localStorage.getItem('sc-' + k); return v == null ? (mem[k] ?? d) : JSON.parse(v); } catch { return mem[k] ?? d; } },
@@ -21,7 +22,7 @@ const ICON = {
   me: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg>',
 };
 
-const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', draft: {}, tab: 'today', day: today(), user: null, challenge: null, daily: {}, weekly: {}, board: null, mode: 'join', err: '', loading: false };
+const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', createStart: today(), createEnd: addDays(today(), 27), draft: {}, tab: 'today', day: today(), user: null, challenge: null, daily: {}, weekly: {}, board: null, mode: 'join', err: '', loading: false };
 
 function toast(msg) {
   document.querySelector('.toast')?.remove();
@@ -45,8 +46,8 @@ async function boot() {
   render(); scheduleReminder();
 }
 async function loadAll() {
-  const from = addDays(today(), -60);
-  [S.daily, S.weekly] = await Promise.all([store.getDaily(from, today()), store.getWeekly()]);
+  S.day = clampDay(S.day, S.challenge);
+  [S.daily, S.weekly] = await Promise.all([store.getDaily(), store.getWeekly()]);
 }
 
 // ---------- views ----------
@@ -72,7 +73,11 @@ function viewJoin() {
     <button data-mode="create" aria-pressed="${create}" data-testid="seg-create">Create</button></div>
   <form id="joinForm" class="card">
     <label for="dn">Your name</label><input id="dn" type="text" maxlength="24" autocomplete="given-name" value="${esc(S.pendingName)}" required data-testid="input-name">
-    ${create ? `<label for="cn">Challenge name</label><input id="cn" type="text" maxlength="40" value="Friends Step Challenge" required>`
+    ${create ? `<label for="cn">Challenge name</label><input id="cn" type="text" maxlength="40" value="Friends Step Challenge" required>
+    <div class="grid2">
+      <div><label for="sd">Start date</label><input id="sd" type="date" value="${esc(S.createStart)}" required data-testid="input-start-date"></div>
+      <div><label for="ed">End date</label><input id="ed" type="date" value="${esc(S.createEnd)}" min="${esc(S.createStart)}" required data-testid="input-end-date"></div>
+    </div>`
              : `<label for="cc">Invite code</label><input id="cc" type="text" maxlength="12" autocapitalize="characters" value="${esc(S.invite)}" ${live ? 'required' : 'placeholder="Any code works in demo"'} data-testid="input-code">`}
     ${S.err ? `<div class="err" role="alert">${esc(S.err)}</div>` : ''}
     <button class="btn" data-testid="btn-continue">${create ? 'Create challenge' : 'Join challenge'}</button>
@@ -83,35 +88,51 @@ function weekDaysTotal(ws) {
   let t = 0; for (let i = 0; i < 7; i++) t += dailyPoints(S.daily[addDays(ws, i)]); return t;
 }
 function viewToday() {
+  const now = today();
+  const minDay = S.challenge?.start_date || null;
+  const maxDay = S.challenge?.end_date && S.challenge.end_date < now ? S.challenge.end_date : now;
+  const notStarted = !!(minDay && now < minDay);
+  const ended = !!(S.challenge?.end_date && now > S.challenge.end_date);
+  S.day = clampDay(S.day, S.challenge, now);
+  const canEdit = isValidDay(S.day, S.challenge, now);
+  const prevDisabled = notStarted || !!(minDay && S.day <= minDay);
+  const nextDisabled = notStarted || S.day >= maxDay;
   const saved = S.daily[S.day]; const f = S.draft[S.day] || saved || {}; const pts = dailyPoints(f);
   const dirty = !!S.draft[S.day] && DAILY.some(c => !!S.draft[S.day][c.key] !== !!(saved || {})[c.key]);
-  const btn = !saved ? ['Submit day', ''] : dirty ? ['Update day', ''] : ['Submitted ✓', 'disabled'];
-  const d = parse(S.day); const isToday = S.day === today();
-  const label = isToday ? 'Today' : S.day === addDays(today(), -1) ? 'Yesterday' : d.toLocaleDateString('en-US', { weekday: 'long' });
+  const btn = !canEdit ? [notStarted ? 'Not open yet' : 'Outside challenge', 'disabled']
+    : !saved ? ['Submit day', '']
+    : dirty ? ['Update day', '']
+    : ['Submitted ✓', 'disabled'];
+  const d = parse(S.day); const isToday = S.day === now;
+  const label = isToday ? 'Today' : S.day === addDays(now, -1) ? 'Yesterday' : d.toLocaleDateString('en-US', { weekday: 'long' });
   const ws = weekStart(S.day);
-  return `<div class="daynav">
-    <button class="iconbtn" id="prev" aria-label="Previous day">‹</button>
+  const notice = notStarted
+    ? `<div class="card notice" data-testid="challenge-notice">Starts <b>${fmtShort(minDay)}</b>. Daily logging opens once the challenge begins.</div>`
+    : ended
+    ? `<div class="card notice" data-testid="challenge-notice">Challenge ended <b>${fmtShort(S.challenge.end_date)}</b>. You can still update days within the challenge.</div>`
+    : '';
+  return `${notice}<div class="daynav">
+    <button class="iconbtn" id="prev" aria-label="Previous day" ${prevDisabled ? 'disabled' : ''}>‹</button>
     <div class="t"><b>${label}</b><span class="muted">${d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}</span></div>
-    <button class="iconbtn" id="next" aria-label="Next day" ${isToday ? 'disabled' : ''}>›</button></div>
-  ${DAILY.map(c => `<button class="chal" data-key="${c.key}" aria-pressed="${!!f[c.key]}" data-testid="daily-${c.key}">
+    <button class="iconbtn" id="next" aria-label="Next day" ${nextDisabled ? 'disabled' : ''}>›</button></div>
+  ${DAILY.map(c => `<button class="chal" data-key="${c.key}" aria-pressed="${!!f[c.key]}" ${canEdit ? '' : 'disabled'} data-testid="daily-${c.key}">
       <span class="box" aria-hidden="true">✓</span><span class="grow"><b>${c.label}</b><span class="muted">${c.hint}</span></span><span class="pts num">+${c.pts}</span></button>`).join('')}
   <div class="total"><span class="muted">Points for this day</span><b class="num" data-testid="day-total">${pts}<span class="muted" style="font-size:14px;font-weight:500"> / ${MAX_DAILY}</span></b></div>
   <button class="btn" id="submitDay" ${btn[1]} data-testid="btn-submit-day" style="margin:0 0 var(--s4)${btn[1] ? ';opacity:.6' : ''}">${btn[0]}</button>
   <div class="card"><div class="weekhead"><b>Week of ${parse(ws).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</b><span class="muted num">${weekDaysTotal(ws)} challenge pts</span></div>
     <div class="row" aria-label="Daily completion">${[0, 1, 2, 3, 4, 5, 6].map(i => {
-      const dd = addDays(ws, i); const p = dailyPoints(S.daily[dd]);
-      return `<div class="grow" style="text-align:center"><div class="muted" style="font-size:11px">${'MTWTFSS'[i]}</div><div style="height:6px;border-radius:9px;margin-top:4px;background:${p ? 'var(--green-2)' : 'var(--line)'};opacity:${p ? .35 + .65 * p / MAX_DAILY : 1}"></div></div>`;
+      const dd = addDays(ws, i); const p = dailyPoints(S.daily[dd]); const valid = isValidDay(dd, S.challenge, now);
+      return `<div class="grow" style="text-align:center"><div class="muted" style="font-size:11px${valid ? '' : ';opacity:.45'}">${'MTWTFSS'[i]}</div><div style="height:6px;border-radius:9px;margin-top:4px;background:${p ? 'var(--green-2)' : 'var(--line)'};opacity:${p ? .35 + .65 * p / MAX_DAILY : valid ? 1 : .35}"></div></div>`;
     }).join('')}</div></div>`;
 }
 
-function weekList() {
-  const cur = weekStart(today()); const out = [];
-  for (let i = 0; i < 8; i++) out.push(addDays(cur, -7 * i));
-  return out;
-}
 function viewSteps() {
-  const cur = weekStart(today());
-  const rows = weekList().map(ws => {
+  const now = today();
+  const cur = weekStart(now);
+  const weeks = challengeWeeks(S.challenge, now);
+  const topMin = TIERS[0].min;
+  const lowMin = TIERS[TIERS.length - 1].min;
+  const rows = weeks.length ? weeks.map(ws => {
     const v = S.weekly[ws]; const has = v != null; const p = has ? stepPoints(v) : null;
     const end = addDays(ws, 6); const fm = x => parse(x).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     const nt = has ? nextTier(v) : null;
@@ -120,11 +141,17 @@ function viewSteps() {
       ${ws === cur ? `<div class="muted" style="margin-bottom:8px">${fm(ws)} – ${fm(end)}</div>` : ''}
       <div class="row"><input type="number" inputmode="numeric" min="0" max="500000" step="1" placeholder="Weekly total" value="${has ? v : ''}" aria-label="Steps for week of ${fm(ws)}" data-testid="steps-${ws}">
       <button class="btn sm" data-save="${ws}">Save</button></div>
-      ${has ? `<div class="bar ${p < 0 ? 'low' : ''}" style="margin-top:12px"><i style="width:${Math.min(100, v / 700)}%"></i></div>
+      ${has ? `<div class="bar ${p < 0 ? 'low' : ''}" style="margin-top:12px"><i style="width:${Math.min(100, v * 100 / topMin)}%"></i></div>
       <div class="muted" style="margin-top:6px">${nt ? `${nf(nt.remaining)} more steps for +${nt.pts} pts` : 'Top tier reached'}</div>` : ''}</div>`;
-  }).join('');
+  }).join('') : (() => {
+    const first = firstChallengeWeek(S.challenge);
+    const msg = first
+      ? `First eligible week begins <b>${fmtShort(first)}</b>. Weekly steps open once that week starts.`
+      : `No full Monday–Sunday weeks fall within this challenge's dates (${fmtShort(S.challenge.start_date)} – ${fmtShort(S.challenge.end_date)}).`;
+    return `<div class="card" data-testid="steps-empty"><p class="muted" style="margin:0">${msg}</p></div>`;
+  })();
   return `<div class="card" style="background:var(--tint);border-color:transparent"><b>Weekly step tiers</b>
-    <div class="muted num" style="margin-top:6px">${TIERS.map(t => `${nf(t.min)}+ = ${t.pts}`).join(' · ')} · under ${nf(TIERS[3].min)} = −10</div></div>${rows}`;
+    <div class="muted num" style="margin-top:6px">${TIERS.map(t => `${nf(t.min)}+ = ${t.pts}`).join(' · ')} · under ${nf(lowMin)} = ${PENALTY}</div></div>${rows}`;
 }
 
 function viewBoard() {
@@ -142,7 +169,11 @@ function viewBoard() {
 function viewMe() {
   const rem = prefs.get('remind', { on: false, time: '20:30' });
   const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  const range = S.challenge.start_date
+    ? (S.challenge.end_date ? `${fmtShort(S.challenge.start_date)} – ${fmtShort(S.challenge.end_date)}` : `Started ${fmtShort(S.challenge.start_date)}`)
+    : '';
   return `<div class="card"><h2>${esc(S.user)}</h2><span class="muted">${esc(S.challenge.name)}</span>
+    ${range ? `<div class="muted" style="margin-top:2px" data-testid="challenge-dates">${esc(range)}</div>` : ''}
     <label>Invite code (share the link below)</label><div class="code" data-testid="invite-code">${esc(S.challenge.code)}</div>
     <button class="btn alt" id="copy">Copy invite link</button></div>
   <div class="card"><h2>Daily reminder</h2>
@@ -187,30 +218,57 @@ function bindAuth() {
 function bindJoin() {
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { S.mode = b.dataset.mode; S.err = ''; render(); });
   document.getElementById('signout')?.addEventListener('click', () => guard(async () => { await store.leave(); S.stage = 'auth'; }));
+  const sd = document.getElementById('sd'), ed = document.getElementById('ed');
+  if (sd && ed) {
+    sd.onchange = () => {
+      S.createStart = sd.value;
+      ed.min = sd.value;
+      if (ed.value && sd.value && ed.value < sd.value) { ed.value = sd.value; S.createEnd = sd.value; }
+    };
+    ed.onchange = () => { S.createEnd = ed.value; };
+  }
   document.getElementById('joinForm').onsubmit = e => { e.preventDefault(); const f = e.target; const name = f.dn.value.trim();
-    guard(async () => { S.challenge = S.mode === 'create' ? await store.createChallenge(f.cn.value.trim(), name) : await store.joinChallenge(f.cc.value || 'DEMO42', name);
-      S.user = name; S.stage = 'app'; S.tab = S.mode === 'create' ? 'me' : 'today'; await loadAll(); }); };
+    S.pendingName = name;
+    guard(async () => {
+      if (S.mode === 'create') {
+        const startDate = f.sd.value, endDate = f.ed.value;
+        S.createStart = startDate; S.createEnd = endDate;
+        if (!startDate || !endDate) throw new Error('Start date and end date are required');
+        if (endDate < startDate) throw new Error('End date must be on or after start date');
+        S.challenge = await store.createChallenge(f.cn.value.trim(), name, startDate, endDate);
+      } else {
+        S.challenge = await store.joinChallenge(f.cc.value || 'DEMO42', name);
+      }
+      S.user = name; S.stage = 'app'; S.tab = S.mode === 'create' ? 'me' : 'today'; await loadAll();
+    }); };
 }
 async function loadBoard() { S.board = await store.leaderboard(); render(); }
 function bindApp() {
   document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); window.scrollTo(0, 0); if (S.tab === 'board') guard(loadBoard); });
   if (S.tab === 'today') {
-    document.getElementById('prev').onclick = () => { S.day = addDays(S.day, -1); render(); };
-    document.getElementById('next').onclick = () => { if (S.day < today()) { S.day = addDays(S.day, 1); render(); } };
+    document.getElementById('prev').onclick = () => { const d = addDays(S.day, -1); if (isValidDay(d, S.challenge)) { S.day = d; render(); } };
+    document.getElementById('next').onclick = () => { const d = addDays(S.day, 1); if (isValidDay(d, S.challenge)) { S.day = d; render(); } };
     document.querySelectorAll('[data-key]').forEach(b => b.onclick = () => {
-      const day = S.day; const f = { ...(S.draft[day] || S.daily[day] || {}) }; f[b.dataset.key] = !f[b.dataset.key];
+      const day = S.day; if (!isValidDay(day, S.challenge)) return;
+      const f = { ...(S.draft[day] || S.daily[day] || {}) }; f[b.dataset.key] = !f[b.dataset.key];
       S.draft[day] = f; render();
     });
     document.getElementById('submitDay').onclick = () => {
       const day = S.day; const f = S.draft[day] || S.daily[day] || {};
-      guard(async () => { await store.setDaily(day, f); S.daily[day] = f; delete S.draft[day]; toast('Day submitted: ' + dailyPoints(f) + ' pts'); });
+      guard(async () => {
+        if (!isValidDay(day, S.challenge)) throw new Error('You can only log days within the challenge up to today.');
+        await store.setDaily(day, f); S.daily[day] = f; delete S.draft[day]; toast('Day submitted: ' + dailyPoints(f) + ' pts');
+      });
     };
   }
   if (S.tab === 'steps') document.querySelectorAll('[data-save]').forEach(b => b.onclick = () => {
     const ws = b.dataset.save; const raw = document.querySelector(`[data-testid="steps-${ws}"]`).value.trim();
-    guard(async () => { if (raw === '') { await store.setWeekly(ws, null); delete S.weekly[ws]; toast('Cleared'); }
+    guard(async () => {
+      if (!isValidWeek(ws, S.challenge)) throw new Error('You can only log full weeks within the challenge up to this week.');
+      if (raw === '') { await store.setWeekly(ws, null); delete S.weekly[ws]; toast('Cleared'); }
       else { const n = Math.round(Number(raw)); if (!(n >= 0 && n <= 500000)) throw new Error('Enter a step total between 0 and 500,000');
-        await store.setWeekly(ws, n); S.weekly[ws] = n; toast('Saved: ' + sgn(stepPoints(n)) + ' pts'); } });
+        await store.setWeekly(ws, n); S.weekly[ws] = n; toast('Saved: ' + sgn(stepPoints(n)) + ' pts'); }
+    });
   });
   if (S.tab === 'board') document.getElementById('refresh')?.addEventListener('click', () => guard(loadBoard));
   if (S.tab === 'me') {
@@ -221,7 +279,7 @@ function bindApp() {
     };
     document.getElementById('remTime').onchange = () => { save(); toast('Time saved'); };
     document.getElementById('copy').onclick = async () => { try { await navigator.clipboard.writeText(location.origin + location.pathname + '?invite=' + S.challenge.code); toast('Invite link copied'); } catch { toast('Long-press the code to copy'); } };
-    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.daily = {}; S.weekly = {}; S.tab = 'today'; });
+    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.challenge = null; S.daily = {}; S.weekly = {}; S.draft = {}; S.board = null; S.day = today(); S.tab = 'today'; });
   }
 }
 
@@ -232,7 +290,7 @@ function scheduleReminder() {
     const r = prefs.get('remind', { on: false }); if (!r.on || S.stage !== 'app') return;
     const now = new Date(); const hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
     const key = today() + hm;
-    if (hm < r.time || lastFired.startsWith(today()) || dailyPoints(S.daily[today()]) >= MAX_DAILY) return;
+    if (hm < r.time || lastFired.startsWith(today()) || !isValidDay(today(), S.challenge) || dailyPoints(S.daily[today()]) >= MAX_DAILY) return;
     lastFired = key;
     if ('Notification' in window && Notification.permission === 'granted') {
       const reg = await navigator.serviceWorker?.getRegistration?.();
