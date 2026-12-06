@@ -107,6 +107,9 @@ create function create_challenge(
 language plpgsql security definer set search_path = public as $$
 declare c challenges;
 begin
+  if auth.uid() is null then
+    raise exception 'Not authenticated';
+  end if;
   if p_start_date is null or p_end_date is null then
     raise exception 'Start date and end date are required';
   end if;
@@ -124,6 +127,9 @@ create function join_challenge(p_code text, p_display_name text) returns challen
 language plpgsql security definer set search_path = public as $$
 declare c challenges;
 begin
+  if auth.uid() is null then
+    raise exception 'Not authenticated';
+  end if;
   select * into c from challenges where code = upper(p_code);
   if not found then raise exception 'No challenge with that code'; end if;
   insert into members (challenge_id, user_id, name) values (c.id, auth.uid(), p_display_name)
@@ -206,3 +212,21 @@ grant select on public.challenges, public.members to authenticated;
 grant select, insert, update, delete on public.daily_entries, public.weekly_steps, public.reminder_prefs to authenticated;
 grant select on public.challenges, public.members, public.daily_entries, public.weekly_steps to service_role;
 grant select, update on public.reminder_prefs to service_role;
+
+revoke execute on function public.is_member(uuid) from public, anon;
+revoke execute on function public.in_challenge_day(uuid, date) from public, anon;
+revoke execute on function public.in_challenge_week(uuid, date) from public, anon;
+revoke execute on function public.create_challenge(text, text, date, date) from public, anon;
+revoke execute on function public.join_challenge(text, text) from public, anon;
+revoke execute on function public.leave_challenge(uuid) from public, anon;
+revoke execute on function public.update_challenge_dates(uuid, date, date) from public, anon;
+revoke execute on function public.leaderboard(uuid) from public, anon;
+
+grant execute on function public.is_member(uuid) to authenticated;
+grant execute on function public.in_challenge_day(uuid, date) to authenticated;
+grant execute on function public.in_challenge_week(uuid, date) to authenticated;
+grant execute on function public.create_challenge(text, text, date, date) to authenticated;
+grant execute on function public.join_challenge(text, text) to authenticated;
+grant execute on function public.leave_challenge(uuid) to authenticated;
+grant execute on function public.update_challenge_dates(uuid, date, date) to authenticated;
+grant execute on function public.leaderboard(uuid) to authenticated;
