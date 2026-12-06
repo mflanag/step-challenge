@@ -1,5 +1,5 @@
 // Demo store: everything lives on this device, with a few sample friends so the leaderboard has life.
-import { MAX_WEEKLY_STEPS, today, addDays, weekStart, isValidDay, isValidWeek, challengeWeeks, sumEntries } from './scoring.js';
+import { MAX_WEEKLY_STEPS, today, addDays, weekStart, isValidDay, isValidWeek, challengeWeeks, sumEntries, validateChallengeDates } from './scoring.js';
 
 let mem = null;
 const KEY = 'step-challenge-demo-v1';
@@ -91,8 +91,8 @@ export const store = {
     return { ...sum, email: 'demo@example.com' };
   },
   async createChallenge(name, displayName, startDate, endDate) {
-    if (!startDate || !endDate) throw new Error('Start date and end date are required');
-    if (endDate < startDate) throw new Error('End date must be on or after start date');
+    const err = validateChallengeDates(startDate, endDate);
+    if (err) throw new Error(err);
     const s = read() || { activeId: null, order: [], items: {} };
     const item = seedItem(displayName, name, startDate, endDate);
     s.items[item.challenge.id] = item;
@@ -146,8 +146,8 @@ export const store = {
   },
   async getChallenge() { return summarize(read()).challenge; },
   async updateChallengeDates(startDate, endDate) {
-    if (!startDate || !endDate) throw new Error('Start date and end date are required');
-    if (endDate < startDate) throw new Error('End date must be on or after start date');
+    const err = validateChallengeDates(startDate, endDate);
+    if (err) throw new Error(err);
     const s = read();
     const item = activeItem(s);
     item.challenge = { ...item.challenge, start_date: startDate, end_date: endDate };

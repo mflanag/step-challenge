@@ -9,7 +9,7 @@ create table challenges (
   end_date date not null default (current_date + 27),
   created_by uuid references auth.users default auth.uid(),
   created_at timestamptz not null default now(),
-  check (end_date >= start_date)
+  check (end_date >= start_date and (end_date - start_date) <= 731)
 );
 create table members (
   challenge_id uuid references challenges on delete cascade,
@@ -116,6 +116,9 @@ begin
   if p_end_date < p_start_date then
     raise exception 'End date must be on or after start date';
   end if;
+  if (p_end_date - p_start_date) > 731 then
+    raise exception 'Challenge duration cannot exceed 2 years';
+  end if;
   insert into challenges (name, code, start_date, end_date)
   values (p_name, upper(substr(md5(random()::text || clock_timestamp()::text), 1, 6)), p_start_date, p_end_date)
   returning * into c;
@@ -163,6 +166,9 @@ begin
   end if;
   if p_end_date < p_start_date then
     raise exception 'End date must be on or after start date';
+  end if;
+  if (p_end_date - p_start_date) > 731 then
+    raise exception 'Challenge duration cannot exceed 2 years';
   end if;
   update challenges
   set start_date = p_start_date, end_date = p_end_date

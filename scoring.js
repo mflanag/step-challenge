@@ -13,6 +13,7 @@ export const TIERS = [
 ];
 export const PENALTY = -10;
 export const MAX_WEEKLY_STEPS = 200000;
+export const MAX_CHALLENGE_DAYS = 731;
 export const MAX_DAILY = DAILY.reduce((a, d) => a + d.pts, 0);
 
 export function stepPoints(steps) {
@@ -40,6 +41,19 @@ export function weekStart(s) {
   const d = parse(s); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow); return fmt(d);
 }
 export const isMonday = s => (parse(s).getDay() + 6) % 7 === 0;
+
+export function validateChallengeDates(startDate, endDate) {
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  if (!startDate || !endDate || !re.test(startDate) || !re.test(endDate)) {
+    return 'Start date and end date are required';
+  }
+  const sy = Number(startDate.slice(0, 4)), ey = Number(endDate.slice(0, 4));
+  if (sy < 2020 || ey > 2100) return 'Dates must be between 2020 and 2100';
+  if (endDate < startDate) return 'End date must be on or after start date';
+  const days = Math.round((parse(endDate) - parse(startDate)) / 86400000);
+  if (days > MAX_CHALLENGE_DAYS) return 'Challenge duration cannot exceed 2 years';
+  return null;
+}
 
 export function inChallengeDay(day, challenge) {
   if (!day) return false;
@@ -110,7 +124,7 @@ export function challengeWeeks(challenge, now = today()) {
   const first = firstChallengeWeek(challenge);
   if (!first || maxMon < first) return [];
   const out = [];
-  for (let ws = maxMon; ws >= first; ws = addDays(ws, -7)) out.push(ws);
+  for (let ws = maxMon; ws >= first && out.length < 110; ws = addDays(ws, -7)) out.push(ws);
   return out;
 }
 
@@ -121,7 +135,7 @@ export function challengeMonths(challenge, now = today()) {
   let [y, m] = start.split('-').map(Number);
   const [ey, em] = end.split('-').map(Number);
   const out = [];
-  while (y < ey || (y === ey && m <= em)) {
+  while ((y < ey || (y === ey && m <= em)) && out.length < 36) {
     out.push(`${y}-${p2(m)}`);
     m++;
     if (m > 12) { m = 1; y++; }
@@ -136,7 +150,7 @@ export function challengeDailyWeeks(challenge, now = today()) {
   const firstMon = weekStart(start);
   const lastMon = weekStart(end);
   const out = [];
-  for (let ws = lastMon; ws >= firstMon; ws = addDays(ws, -7)) out.push(ws);
+  for (let ws = lastMon; ws >= firstMon && out.length < 110; ws = addDays(ws, -7)) out.push(ws);
   return out;
 }
 
@@ -146,7 +160,7 @@ export function buildPointsSeries(members, dailyRows = [], weeklyRows = [], chal
   if (start > end) return { days: [], series: [] };
 
   const days = [];
-  for (let d = start; d <= end; d = addDays(d, 1)) days.push(d);
+  for (let d = start; d <= end && days.length <= MAX_CHALLENGE_DAYS; d = addDays(d, 1)) days.push(d);
   const dayIdx = new Map(days.map((d, i) => [d, i]));
 
   const deltas = new Map(members.map(m => [m.user_id, new Array(days.length).fill(0)]));

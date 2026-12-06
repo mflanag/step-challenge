@@ -2,6 +2,7 @@
 // you can only write your own entries.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { validateChallengeDates } from './scoring.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 let uid = null, cid = null;
@@ -58,6 +59,8 @@ export const store = {
     return this.init();
   },
   async createChallenge(name, displayName, startDate, endDate) {
+    const err = validateChallengeDates(startDate, endDate);
+    if (err) throw new Error(err);
     const row = check(await sb.rpc('create_challenge', {
       p_name: name,
       p_display_name: displayName,
@@ -86,8 +89,8 @@ export const store = {
     return r.challenge;
   },
   async updateChallengeDates(startDate, endDate) {
-    if (!startDate || !endDate) throw new Error('Start date and end date are required');
-    if (endDate < startDate) throw new Error('End date must be on or after start date');
+    const err = validateChallengeDates(startDate, endDate);
+    if (err) throw new Error(err);
     return check(await sb.rpc('update_challenge_dates', {
       p_challenge: cid,
       p_start_date: startDate,

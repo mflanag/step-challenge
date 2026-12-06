@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { DAILY, MAX_DAILY, MAX_WEEKLY_STEPS, PENALTY, stepPoints, dailyPoints, nextTier, today, addDays, weekStart, parse, TIERS, inChallengeDay, inChallengeWeek, isValidDay, isValidWeek, clampDay, firstChallengeWeek, challengeWeeks, challengeMonths, challengeDailyWeeks, sumEntries, buildPointsSeries } from './scoring.js';
+import { DAILY, MAX_DAILY, MAX_WEEKLY_STEPS, PENALTY, stepPoints, dailyPoints, nextTier, today, addDays, weekStart, parse, TIERS, inChallengeDay, inChallengeWeek, isValidDay, isValidWeek, clampDay, firstChallengeWeek, challengeWeeks, challengeMonths, challengeDailyWeeks, sumEntries, buildPointsSeries, validateChallengeDates } from './scoring.js';
 
 const live = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
 const { store } = await import(live ? './store-supabase.js' : './store-local.js');
@@ -759,8 +759,8 @@ function bindJoin() {
       if (S.mode === 'create') {
         const startDate = f.sd.value, endDate = f.ed.value;
         S.createStart = startDate; S.createEnd = endDate;
-        if (!startDate || !endDate) throw new Error('Start date and end date are required');
-        if (endDate < startDate) throw new Error('End date must be on or after start date');
+        const dateErr = validateChallengeDates(startDate, endDate);
+        if (dateErr) throw new Error(dateErr);
         await store.createChallenge(f.cn.value.trim(), name, startDate, endDate);
       } else {
         await store.joinChallenge(f.cc.value || 'DEMO42', name);
@@ -1002,8 +1002,8 @@ function bindApp() {
         const title = form.mcTitle.value.trim();
         const start = sd.value, end = ed.value;
         S.chalModal.name = name; S.chalModal.title = title; S.chalModal.start = start; S.chalModal.end = end;
-        if (!start || !end) { S.chalModal.err = 'Start date and end date are required'; render(); return; }
-        if (end < start) { S.chalModal.err = 'End date must be on or after start date'; render(); return; }
+        const dateErr = validateChallengeDates(start, end);
+        if (dateErr) { S.chalModal.err = dateErr; render(); return; }
         S.chalModal.saving = true; S.chalModal.err = ''; render();
         (async () => {
           try {
@@ -1037,8 +1037,8 @@ function bindApp() {
         e.preventDefault();
         const start = esd.value, end = eed.value;
         S.editModal.start = start; S.editModal.end = end;
-        if (!start || !end) { S.editModal.err = 'Start date and end date are required'; render(); return; }
-        if (end < start) { S.editModal.err = 'End date must be on or after start date'; render(); return; }
+        const dateErr = validateChallengeDates(start, end);
+        if (dateErr) { S.editModal.err = dateErr; render(); return; }
         if (start === S.challenge.start_date && end === S.challenge.end_date) { S.editModal.err = 'Choose a different start or end date.'; render(); return; }
         S.editModal = { step: 'confirm', start, end, err: '' };
         render();
