@@ -28,4 +28,7 @@ create policy "write own reminders" on public.reminder_prefs
   using (user_id = auth.uid() and public.is_member(challenge_id))
   with check (user_id = auth.uid() and public.is_member(challenge_id));
 
+grant usage on schema public to service_role;
 grant select, insert, update, delete on public.reminder_prefs to authenticated;
+grant select on public.challenges, public.members, public.daily_entries, public.weekly_steps to service_role;
+grant select, update on public.reminder_prefs to service_role;

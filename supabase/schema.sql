@@ -190,7 +190,9 @@ language sql security definer stable set search_path = public as $$
   order by 6 desc, m.name;
 $$;
 
-grant usage on schema public to anon, authenticated;
+grant usage on schema public to anon, authenticated, service_role;
 
 grant select on public.challenges, public.members to authenticated;
 grant select, insert, update, delete on public.daily_entries, public.weekly_steps, public.reminder_prefs to authenticated;
+grant select on public.challenges, public.members, public.daily_entries, public.weekly_steps to service_role;
+grant select, update on public.reminder_prefs to service_role;
