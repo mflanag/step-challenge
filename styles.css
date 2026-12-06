@@ -50,6 +50,15 @@ h2{font-size:16px;margin:0 0 var(--s3);font-weight:700}
 .bar{height:8px;background:var(--line);border-radius:9px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--green-2);border-radius:9px;transition:width .3s}
 .bar.low i{background:var(--orange)}
+.tier-card{background:var(--tint);border-color:transparent}
+.tier-scale{display:grid;gap:4px;align-items:center}
+.tier-seg{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+.tier-lbl{font-size:12px;font-weight:500;color:var(--muted)}
+.tier-bar{display:block;width:100%;height:10px;border-radius:4px}
+.tier-seg:first-child .tier-bar{border-radius:99px 4px 4px 99px}
+.tier-seg:last-child .tier-bar{border-radius:4px 99px 99px 4px}
+.tier-pts{font-size:13px;font-weight:700;color:var(--green)}
+.tier-pts.neg{color:var(--neg)}
 .weekhead{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:var(--s2)}
 .badge{font-weight:700;font-size:13px;padding:3px 9px;border-radius:99px;background:var(--tint);color:var(--green)}
 .badge.neg{background:var(--neg-tint);color:var(--neg)}.badge.none{background:var(--line);color:var(--muted)}

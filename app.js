@@ -174,8 +174,30 @@ function viewSteps() {
       : `No full Monday–Sunday weeks fall within this challenge's dates (${fmtShort(S.challenge.start_date)} – ${fmtShort(S.challenge.end_date)}).`;
     return `<div class="card" data-testid="steps-empty"><p class="muted" style="margin:0">${msg}</p></div>`;
   })();
-  return `<div class="card" style="background:var(--tint);border-color:transparent"><b>Weekly step tiers</b>
-    <div class="muted num" style="margin-top:6px">${TIERS.map(t => `${nf(t.min)}+ = ${t.pts}`).join(' · ')} · under ${nf(lowMin)} = ${PENALTY}</div></div>${rows}`;
+  const asc = [...TIERS].reverse();
+  const segColors = ['#e05a47', '#86c598', '#4fa36b', '#1f7a43', '#14532d'];
+  const segs = [
+    { top: `<${fmtK(lowMin)}`, pts: PENALTY, neg: true, color: segColors[0], aria: `Under ${nf(lowMin)} steps: ${PENALTY} points` },
+    ...asc.map((t, i) => ({
+      top: `${fmtK(t.min)}${i === asc.length - 1 ? '+' : ''}`,
+      pts: t.pts,
+      neg: false,
+      color: segColors[Math.min(i + 1, segColors.length - 1)],
+      aria: `${nf(t.min)}+ steps: +${t.pts} points`,
+    })),
+  ];
+  const dailyRange = `${fmtK(Math.round(lowMin / 7))}–${fmtK(Math.round(topMin / 7))} / day`;
+  const tierCard = `<div class="card tier-card" data-testid="step-tiers">
+    <div class="weekhead" style="margin-bottom:var(--s3)"><b>Weekly step tiers</b><span class="muted num" style="font-size:12px">${dailyRange}</span></div>
+    <div class="tier-scale" style="grid-template-columns:repeat(${segs.length},1fr)" role="list" aria-label="Weekly step scoring tiers">
+      ${segs.map(s => `<div class="tier-seg" role="listitem" aria-label="${esc(s.aria)}">
+        <span class="tier-lbl num">${esc(s.top)}</span>
+        <span class="tier-bar" style="background:${s.color}"></span>
+        <span class="tier-pts num${s.neg ? ' neg' : ''}">${sgn(s.pts)}</span>
+      </div>`).join('')}
+    </div>
+  </div>`;
+  return `${tierCard}${rows}`;
 }
 
 function renderDailyPie(daily) {
