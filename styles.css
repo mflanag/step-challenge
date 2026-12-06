@@ -62,6 +62,10 @@ h2{font-size:16px;margin:0 0 var(--s3);font-weight:700}
 .collapse-btn{width:100%;text-align:left;font:inherit;color:inherit;display:flex;align-items:center;gap:var(--s3);padding:14px var(--s4);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);margin-bottom:var(--s3);cursor:pointer}
 .collapse-btn .chev{color:var(--muted);font-size:22px;line-height:1;transition:transform .15s}
 .collapse-btn .chev.open{transform:rotate(90deg)}
+.chal-list{display:flex;flex-direction:column;gap:var(--s2)}
+.chal-item{width:100%;text-align:left;font:inherit;color:inherit;display:flex;align-items:center;gap:var(--s3);padding:12px var(--s3);background:var(--bg);border:1.5px solid var(--line);border-radius:10px;cursor:pointer;transition:border-color .15s,background .15s}
+.chal-item:hover{border-color:var(--green-2)}
+.chal-item.active{background:var(--tint);border-color:var(--green-2);cursor:default}
 .weekhead{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:var(--s2)}
 .badge{font-weight:700;font-size:13px;padding:3px 9px;border-radius:99px;background:var(--tint);color:var(--green)}
 .badge.neg{background:var(--neg-tint);color:var(--neg)}.badge.none{background:var(--line);color:var(--muted)}
@@ -75,6 +79,7 @@ label{display:block;font-size:13px;font-weight:700;margin:var(--s3) 0 var(--s1);
 .btn.alt{background:transparent;color:var(--green);border:1.5px solid var(--green)}
 .btn.sm{width:auto;min-height:44px;margin:0;padding:10px 16px}
 .btn.danger{background:transparent;color:var(--neg);border:1.5px solid var(--neg)}
+.btn.danger-solid{background:var(--neg);color:#fff}
 .err{color:var(--neg);font-size:14px;margin-top:var(--s2)}
 .rank{width:100%;text-align:left;font:inherit;color:inherit;display:flex;align-items:center;gap:var(--s3);padding:14px var(--s4);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);margin-bottom:var(--s2);cursor:pointer;transition:border-color .15s,background .15s}
 .rank:hover{border-color:var(--green-2)}

@@ -5,11 +5,25 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 let uid = null, cid = null;
+const ACTIVE_KEY = 'sc-active-cid';
+const getSavedCid = () => { try { return localStorage.getItem(ACTIVE_KEY); } catch { return null; } };
+const setSavedCid = id => { try { if (id) localStorage.setItem(ACTIVE_KEY, id); else localStorage.removeItem(ACTIVE_KEY); } catch {} };
 
-async function myChallenge() {
-  const { data, error } = await sb.from('members').select('name, challenges(id, name, code, start_date, end_date)').eq('user_id', uid).limit(1);
+async function myChallenges(preferredId = null) {
+  const { data, error } = await sb
+    .from('members')
+    .select('name, joined_at, challenges(id, name, code, start_date, end_date)')
+    .eq('user_id', uid)
+    .order('joined_at', { ascending: false });
   if (error) throw error;
-  return data && data[0] ? { challenge: data[0].challenges, name: data[0].name } : { challenge: null };
+  const challenges = (data || [])
+    .filter(r => r.challenges)
+    .map(r => ({ ...r.challenges, display_name: r.name }));
+  const want = preferredId || cid || getSavedCid();
+  const active = challenges.find(c => c.id === want) || challenges[0] || null;
+  cid = active?.id ?? null;
+  setSavedCid(cid);
+  return { challenge: active, challenges, name: active?.display_name || '' };
 }
 const check = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
 const defaultReminders = () => ({
@@ -28,7 +42,7 @@ export const store = {
     const { data } = await sb.auth.getSession();
     if (!data.session) return { signedOut: true };
     uid = data.session.user.id;
-    const r = await myChallenge(); cid = r.challenge?.id ?? null;
+    const r = await myChallenges();
     return { ...r, email: data.session.user.email || '' };
   },
   async signIn(email, password, create, inviteCode, name) {
@@ -50,15 +64,25 @@ export const store = {
       p_start_date: startDate,
       p_end_date: endDate,
     }));
-    cid = row.id; return row;
+    cid = row.id; setSavedCid(cid); return row;
   },
   async joinChallenge(code, displayName) {
     const row = check(await sb.rpc('join_challenge', { p_code: code.trim().toUpperCase(), p_display_name: displayName }));
-    cid = row.id; return row;
+    cid = row.id; setSavedCid(cid); return row;
+  },
+  async listChallenges() {
+    return myChallenges();
+  },
+  async selectChallenge(challengeId) {
+    return myChallenges(challengeId);
+  },
+  async leaveChallenge(challengeId = cid) {
+    check(await sb.rpc('leave_challenge', { p_challenge: challengeId }));
+    if (cid === challengeId) { cid = null; setSavedCid(null); }
+    return myChallenges();
   },
   async getChallenge() {
-    const r = await myChallenge();
-    cid = r.challenge?.id ?? null;
+    const r = await myChallenges();
     return r.challenge;
   },
   async updateChallengeDates(startDate, endDate) {
@@ -123,5 +147,5 @@ export const store = {
     const data = check(await sb.from('reminder_prefs').upsert(row).select().single());
     return { ...defaultReminders(), ...data };
   },
-  async leave() { await sb.auth.signOut(); uid = cid = null; },
+  async leave() { await sb.auth.signOut(); uid = cid = null; setSavedCid(null); },
 };

@@ -131,6 +131,16 @@ begin
   return c;
 end $$;
 
+create function leave_challenge(p_challenge uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not is_member(p_challenge) then
+    raise exception 'You are not a member of this challenge';
+  end if;
+  delete from reminder_prefs where challenge_id = p_challenge and user_id = auth.uid();
+  delete from members where challenge_id = p_challenge and user_id = auth.uid();
+end $$;
+
 create function update_challenge_dates(
   p_challenge uuid,
   p_start_date date,
