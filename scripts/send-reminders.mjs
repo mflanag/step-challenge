@@ -188,20 +188,29 @@ export async function run() {
   for (const pref of prefs || []) {
     const ch = pref.challenges;
     if (!ch) continue;
+    const tag = `user ${pref.user_id.slice(0, 8)} in "${ch.name}"`;
     const nowParts = localNow(now, pref.timezone);
 
-    const dailyCandidate = pref.daily_enabled
-      && pref.last_daily_sent !== nowParts.dateStr
-      && nowParts.timeStr >= (pref.daily_time || '20:30')
-      && inChallengeDay(nowParts.dateStr, ch);
+    const dailyReasons = [];
+    if (!pref.daily_enabled) dailyReasons.push('disabled');
+    else {
+      if (pref.last_daily_sent === nowParts.dateStr) dailyReasons.push(`already sent ${pref.last_daily_sent}`);
+      if (nowParts.timeStr < (pref.daily_time || '20:30')) dailyReasons.push(`time ${nowParts.timeStr} < ${pref.daily_time || '20:30'}`);
+      if (!inChallengeDay(nowParts.dateStr, ch)) dailyReasons.push(`outside ${ch.start_date}..${ch.end_date || 'open'}`);
+    }
+    const dailyCandidate = dailyReasons.length === 0;
 
-    const weeklyCandidate = pref.weekly_enabled
-      && nowParts.dow === Number(pref.weekly_day ?? 0)
-      && nowParts.timeStr >= (pref.weekly_time || '19:00')
-      && pref.last_weekly_sent !== nowParts.dateStr;
+    const weeklyReasons = [];
+    if (!pref.weekly_enabled) weeklyReasons.push('disabled');
+    else {
+      if (nowParts.dow !== Number(pref.weekly_day ?? 0)) weeklyReasons.push(`dow ${nowParts.dow} != ${pref.weekly_day}`);
+      if (nowParts.timeStr < (pref.weekly_time || '19:00')) weeklyReasons.push(`time ${nowParts.timeStr} < ${pref.weekly_time || '19:00'}`);
+      if (pref.last_weekly_sent === nowParts.dateStr) weeklyReasons.push(`already sent ${pref.last_weekly_sent}`);
+    }
+    const weeklyCandidate = weeklyReasons.length === 0;
 
     if (!dailyCandidate && !weeklyCandidate) {
-      console.log(`Skipping user ${pref.user_id.slice(0, 8)} (${nowParts.dateStr} ${nowParts.timeStr} ${nowParts.timeZone}): not due yet or already sent.`);
+      console.log(`Skipping ${tag} (${nowParts.dateStr} ${nowParts.timeStr} ${nowParts.timeZone}) — daily: ${dailyReasons.join(', ')}; weekly: ${weeklyReasons.join(', ')}.`);
       continue;
     }
 
@@ -210,7 +219,11 @@ export async function run() {
         sb.rest(`members?challenge_id=eq.${encodeURIComponent(pref.challenge_id)}&user_id=eq.${encodeURIComponent(pref.user_id)}&select=name&limit=1`),
         getUserEmail(pref.user_id),
       ]);
-      const name = memberRows?.[0]?.name || 'there';
+      if (!memberRows?.length) {
+        console.log(`Skipping ${tag}: no longer a member.`);
+        continue;
+      }
+      const name = memberRows[0].name || 'there';
       if (!to) continue;
 
       if (dailyCandidate) {
@@ -226,9 +239,10 @@ export async function run() {
               { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ last_daily_sent: nowParts.dateStr }) }
             );
           }
+          console.log(`Sent daily email to ${tag} for ${nowParts.dateStr}.`);
           dailySent++;
         } else {
-          console.log(`Skipping daily for user ${pref.user_id.slice(0, 8)}: already logged ${nowParts.dateStr}.`);
+          console.log(`Skipping daily for ${tag}: already logged ${nowParts.dateStr}.`);
         }
       }
 
@@ -247,14 +261,15 @@ export async function run() {
               { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ last_weekly_sent: nowParts.dateStr }) }
             );
           }
+          console.log(`Sent weekly email to ${tag} for week of ${targetWeek}.`);
           weeklySent++;
         } else {
-          console.log(`Skipping weekly for user ${pref.user_id.slice(0, 8)}: week already logged or outside challenge.`);
+          console.log(`Skipping weekly for ${tag}: week already logged or outside challenge.`);
         }
       }
     } catch (e) {
       errors++;
-      console.error(`Error processing user ${pref.user_id}:`, e.message);
+      console.error(`Error processing ${tag}:`, e.message);
     }
   }
 
