@@ -203,9 +203,10 @@ function viewSteps() {
   let rows = '';
   if (!weeks.length) {
     const first = firstChallengeWeek(S.challenge);
+    const rangeTxt = challengeRange(S.challenge);
     const msg = first
       ? `First eligible week begins <b>${fmtShort(first)}</b>. Weekly steps open once that week starts.`
-      : `No full Monday–Sunday weeks fall within this challenge's dates (${fmtShort(S.challenge.start_date)} – ${fmtShort(S.challenge.end_date)}).`;
+      : `No full Monday–Sunday weeks fall within this challenge's dates${rangeTxt ? ` (${esc(rangeTxt)})` : ''}.`;
     rows = `<div class="card" data-testid="steps-empty"><p class="muted" style="margin:0">${msg}</p></div>`;
   } else {
     const hasCur = weeks[0] === cur;
@@ -883,17 +884,16 @@ function bindApp() {
     const saveRem = (patch, msg) => {
       const prev = S.reminders;
       const next = { ...prev, ...patch, timezone: localTz() };
+      const seq = ++remSeq;
       S.reminders = next;
       render();
       (async () => {
         try {
-          S.reminders = await store.setReminders(next);
-          toast(msg);
+          const saved = await store.setReminders(next);
+          if (seq === remSeq) { S.reminders = saved; toast(msg); render(); }
         } catch (e) {
-          S.reminders = prev;
-          toast(e.message || 'Could not save reminder settings');
+          if (seq === remSeq) { S.reminders = prev; toast(e.message || 'Could not save reminder settings'); render(); }
         }
-        render();
       })();
     };
     document.getElementById('remDailyOn').onchange = e => saveRem({ daily_enabled: e.target.checked }, e.target.checked ? 'Daily email reminder on' : 'Daily email reminder off');
@@ -1023,7 +1023,7 @@ function bindApp() {
     }
   }
   if (S.editModal) {
-    document.getElementById('modalBg').onclick = e => { if (e.target.id === 'modalBg') { S.editModal = null; render(); } };
+    document.getElementById('modalBg').onclick = e => { if (e.target.id === 'modalBg' && !S.editModal.saving) { S.editModal = null; render(); } };
     if (S.editModal.step === 'edit') {
       const esd = document.getElementById('esd'), eed = document.getElementById('eed');
       esd.onchange = () => {
@@ -1067,12 +1067,21 @@ function bindApp() {
   }
 }
 
+let remSeq = 0;
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
   if (S.editModal && !S.editModal.saving) { S.editModal = null; render(); }
   else if (S.chalModal && !S.chalModal.saving) { S.chalModal = null; render(); }
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.stage === 'app') loadAll(true).then(render).catch(() => {}); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || S.stage !== 'app') return;
+  const tag = document.activeElement?.tagName;
+  if (S.editModal || S.chalModal || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+  loadAll(true).then(() => {
+    render();
+    if (S.tab === 'board' && !S.memberView) loadBoard().catch(() => {});
+  }).catch(() => {});
+});
 
 if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch {} }
 boot();
