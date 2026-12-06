@@ -40,18 +40,40 @@ export function weekStart(s) {
 }
 export const isMonday = s => (parse(s).getDay() + 6) % 7 === 0;
 
-export function isValidDay(day, challenge, now = today()) {
-  if (!day || day > now) return false;
+export function inChallengeDay(day, challenge) {
+  if (!day) return false;
   if (challenge?.start_date && day < challenge.start_date) return false;
   if (challenge?.end_date && day > challenge.end_date) return false;
   return true;
 }
 
-export function isValidWeek(ws, challenge, now = today()) {
-  if (!ws || !isMonday(ws) || ws > weekStart(now)) return false;
+export function inChallengeWeek(ws, challenge) {
+  if (!ws || !isMonday(ws)) return false;
   if (challenge?.start_date && ws < challenge.start_date) return false;
   if (challenge?.end_date && addDays(ws, 6) > challenge.end_date) return false;
   return true;
+}
+
+export function isValidDay(day, challenge, now = today()) {
+  return !!day && day <= now && inChallengeDay(day, challenge);
+}
+
+export function isValidWeek(ws, challenge, now = today()) {
+  return !!ws && ws <= weekStart(now) && inChallengeWeek(ws, challenge);
+}
+
+export function sumEntries(daily = {}, weekly = {}, challenge = null) {
+  let daily_points = 0, step_points = 0, weeks_logged = 0;
+  for (const [day, flags] of Object.entries(daily)) {
+    if (inChallengeDay(day, challenge)) daily_points += dailyPoints(flags);
+  }
+  for (const [ws, steps] of Object.entries(weekly)) {
+    if (steps != null && inChallengeWeek(ws, challenge)) {
+      step_points += stepPoints(steps);
+      weeks_logged++;
+    }
+  }
+  return { daily_points, step_points, weeks_logged, total: daily_points + step_points };
 }
 
 export function clampDay(day, challenge, now = today()) {

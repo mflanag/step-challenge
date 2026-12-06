@@ -1,5 +1,5 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { DAILY, MAX_DAILY, PENALTY, stepPoints, dailyPoints, nextTier, today, addDays, weekStart, parse, TIERS, isValidDay, isValidWeek, clampDay, firstChallengeWeek, challengeWeeks } from './scoring.js';
+import { DAILY, MAX_DAILY, PENALTY, stepPoints, dailyPoints, nextTier, today, addDays, weekStart, parse, TIERS, inChallengeDay, inChallengeWeek, isValidDay, isValidWeek, clampDay, firstChallengeWeek, challengeWeeks, sumEntries } from './scoring.js';
 
 const live = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
 const { store } = await import(live ? './store-supabase.js' : './store-local.js');
@@ -10,6 +10,8 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const nf = n => Number(n).toLocaleString('en-US');
 const sgn = n => (n > 0 ? '+' : '') + n;
 const fmtShort = s => parse(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const fmtK = n => n >= 1000 ? (n / 1000).toFixed(n % 1000 === 0 ? 0 : 1) + 'k' : String(n);
+const HABIT_COLORS = { workout: '#14532d', reading: '#2e8b57', water: '#2563eb', meditation: '#ea580c' };
 const mem = {};
 const prefs = {
   get(k, d) { try { const v = localStorage.getItem('sc-' + k); return v == null ? (mem[k] ?? d) : JSON.parse(v); } catch { return mem[k] ?? d; } },
@@ -22,7 +24,7 @@ const ICON = {
   me: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg>',
 };
 
-const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', createStart: today(), createEnd: addDays(today(), 27), editModal: null, draft: {}, tab: 'today', day: today(), user: null, challenge: null, daily: {}, weekly: {}, board: null, mode: 'join', err: '', loading: false };
+const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', createStart: today(), createEnd: addDays(today(), 27), editModal: null, memberView: null, draft: {}, tab: 'today', day: today(), user: null, challenge: null, daily: {}, weekly: {}, board: null, mode: 'join', err: '', loading: false };
 
 function toast(msg) {
   document.querySelector('.toast')?.remove();
@@ -86,7 +88,12 @@ function viewJoin() {
 }
 
 function weekDaysTotal(ws) {
-  let t = 0; for (let i = 0; i < 7; i++) t += dailyPoints(S.daily[addDays(ws, i)]); return t;
+  let t = 0;
+  for (let i = 0; i < 7; i++) {
+    const dd = addDays(ws, i);
+    if (inChallengeDay(dd, S.challenge)) t += dailyPoints(S.daily[dd]);
+  }
+  return t;
 }
 function viewToday() {
   const now = today();
@@ -122,7 +129,7 @@ function viewToday() {
   <button class="btn" id="submitDay" ${btn[1]} data-testid="btn-submit-day" style="margin:0 0 var(--s4)${btn[1] ? ';opacity:.6' : ''}">${btn[0]}</button>
   <div class="card"><div class="weekhead"><b>Week of ${parse(ws).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</b><span class="muted num">${weekDaysTotal(ws)} challenge pts</span></div>
     <div class="row" aria-label="Daily completion">${[0, 1, 2, 3, 4, 5, 6].map(i => {
-      const dd = addDays(ws, i); const p = dailyPoints(S.daily[dd]); const valid = isValidDay(dd, S.challenge, now);
+      const dd = addDays(ws, i); const inRange = inChallengeDay(dd, S.challenge); const p = inRange ? dailyPoints(S.daily[dd]) : 0; const valid = isValidDay(dd, S.challenge, now);
       return `<div class="grow" style="text-align:center"><div class="muted" style="font-size:11px${valid ? '' : ';opacity:.45'}">${'MTWTFSS'[i]}</div><div style="height:6px;border-radius:9px;margin-top:4px;background:${p ? 'var(--green-2)' : 'var(--line)'};opacity:${p ? .35 + .65 * p / MAX_DAILY : valid ? 1 : .35}"></div></div>`;
     }).join('')}</div></div>`;
 }
@@ -155,16 +162,196 @@ function viewSteps() {
     <div class="muted num" style="margin-top:6px">${TIERS.map(t => `${nf(t.min)}+ = ${t.pts}`).join(' · ')} · under ${nf(lowMin)} = ${PENALTY}</div></div>${rows}`;
 }
 
+function renderDailyPie(daily) {
+  const counts = Object.fromEntries(DAILY.map(h => [h.key, 0]));
+  for (const [day, flags] of Object.entries(daily || {})) {
+    if (!inChallengeDay(day, S.challenge) || !flags) continue;
+    for (const h of DAILY) if (flags[h.key]) counts[h.key]++;
+  }
+  const items = DAILY.map(h => ({
+    ...h,
+    count: counts[h.key],
+    totalPts: counts[h.key] * h.pts,
+    color: HABIT_COLORS[h.key] || '#14532d',
+  }));
+  const totalPts = items.reduce((a, x) => a + x.totalPts, 0);
+  const nonZero = items.filter(x => x.totalPts > 0);
+
+  let svgBody = '';
+  if (totalPts === 0) {
+    svgBody = `<circle cx="110" cy="110" r="94" fill="var(--line)"/>
+      <circle cx="110" cy="110" r="56" fill="var(--surface)"/>
+      <text x="110" y="110" text-anchor="middle" dominant-baseline="central" fill="var(--muted)" font-size="15" font-weight="700">0 pts</text>`;
+  } else if (nonZero.length === 1) {
+    const only = nonZero[0];
+    svgBody = `<circle cx="110" cy="110" r="94" fill="${only.color}"/>
+      <text x="110" y="110" text-anchor="middle" dominant-baseline="central" fill="#fff" font-size="18" font-weight="700">${only.totalPts} pts</text>`;
+  } else {
+    const cx = 110, cy = 110, r = 94;
+    let angle = -Math.PI / 2;
+    const slices = [];
+    const labels = [];
+    for (const item of nonZero) {
+      const frac = item.totalPts / totalPts;
+      const sweep = frac * Math.PI * 2;
+      const end = angle + sweep;
+      const x1 = cx + r * Math.cos(angle), y1 = cy + r * Math.sin(angle);
+      const x2 = cx + r * Math.cos(end), y2 = cy + r * Math.sin(end);
+      const largeArc = sweep > Math.PI ? 1 : 0;
+      slices.push(`<path d="M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z" fill="${item.color}" stroke="#fffdf7" stroke-width="2"><title>${esc(item.label)}: ${item.totalPts} pts</title></path>`);
+      if (frac >= 0.065) {
+        const mid = angle + sweep / 2;
+        const lr = r * 0.62;
+        const lx = cx + lr * Math.cos(mid), ly = cy + lr * Math.sin(mid);
+        const text = frac >= 0.14 ? `${item.totalPts} pts` : `${item.totalPts}`;
+        labels.push(`<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="#fff" font-size="13" font-weight="700">${text}</text>`);
+      }
+      angle = end;
+    }
+    svgBody = slices.join('') + labels.join('');
+  }
+
+  const legend = items.map(item => {
+    const pct = totalPts ? Math.round((item.totalPts / totalPts) * 100) : 0;
+    return `<div class="legend-row">
+      <span class="swatch" style="background:${item.color}"></span>
+      <span class="grow"><b>${esc(item.label)}</b><span class="muted"> · ${item.count} ${item.count === 1 ? 'day' : 'days'}${totalPts ? ` (${pct}%)` : ''}</span></span>
+      <span class="num" style="font-weight:700">${item.totalPts} pts</span>
+    </div>`;
+  }).join('');
+
+  return `<div class="card" data-testid="member-daily-pie">
+    <div class="weekhead"><h2 style="margin:0">Daily challenges</h2><span class="muted num">${totalPts} pts total</span></div>
+    <div class="pie-wrap"><svg viewBox="0 0 220 220" class="pie-svg" role="img" aria-label="Daily challenge points pie chart">${svgBody}</svg></div>
+    <div class="legend">${legend}</div>
+  </div>`;
+}
+
+function renderStepsBar(weekly) {
+  const now = today();
+  const baseWeeks = challengeWeeks(S.challenge, now);
+  const weekSet = new Set(baseWeeks);
+  for (const [ws, steps] of Object.entries(weekly || {})) {
+    if (steps != null && inChallengeWeek(ws, S.challenge)) weekSet.add(ws);
+  }
+  const weeks = [...weekSet].sort();
+  if (!weeks.length) {
+    return `<div class="card" data-testid="member-steps-bar">
+      <h2 style="margin:0 0 var(--s2)">Weekly steps over time</h2>
+      <p class="muted" style="margin:0">No eligible challenge weeks yet.</p>
+    </div>`;
+  }
+
+  const lowGoal = TIERS[TIERS.length - 1].min;
+  const topGoal = TIERS[0].min;
+  const maxLogged = Math.max(0, ...weeks.map(ws => weekly?.[ws] || 0));
+  const maxVal = Math.max(topGoal + 5000, Math.ceil((maxLogged * 1.15) / 5000) * 5000);
+
+  const padL = 38, padR = 12, padT = 24, padB = 42, plotH = 148;
+  const H = padT + plotH + padB;
+  const colW = 58;
+  const W = Math.max(320, padL + padR + weeks.length * colW);
+  const stepW = (W - padL - padR) / weeks.length;
+  const barW = Math.min(34, Math.max(18, Math.floor(stepW - 14)));
+  const yOf = v => padT + plotH - (v / maxVal) * plotH;
+  const yBase = padT + plotH;
+  const yLow = yOf(lowGoal);
+  const yTop = yOf(topGoal);
+
+  const refs = `
+    <line x1="${padL}" y1="${yBase}" x2="${W - padR}" y2="${yBase}" stroke="var(--line)" stroke-width="1.5"/>
+    <text x="${padL - 6}" y="${yBase}" text-anchor="end" dominant-baseline="central" fill="var(--muted)" font-size="10">0</text>
+    <line x1="${padL}" y1="${yLow.toFixed(1)}" x2="${W - padR}" y2="${yLow.toFixed(1)}" stroke="var(--orange)" stroke-width="1" stroke-dasharray="4 3" opacity=".65"/>
+    <text x="${padL - 6}" y="${yLow.toFixed(1)}" text-anchor="end" dominant-baseline="central" fill="var(--orange)" font-size="10" font-weight="700">${fmtK(lowGoal)}</text>
+    <line x1="${padL}" y1="${yTop.toFixed(1)}" x2="${W - padR}" y2="${yTop.toFixed(1)}" stroke="var(--green-2)" stroke-width="1" stroke-dasharray="4 3" opacity=".65"/>
+    <text x="${padL - 6}" y="${yTop.toFixed(1)}" text-anchor="end" dominant-baseline="central" fill="var(--green)" font-size="10" font-weight="700">${fmtK(topGoal)}</text>
+  `;
+
+  const bars = weeks.map((ws, i) => {
+    const v = weekly?.[ws];
+    const has = v != null;
+    const cx = padL + i * stepW + stepW / 2;
+    const x = cx - barW / 2;
+    const lbl = parse(ws).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    if (!has) {
+      return `
+        <rect x="${x.toFixed(1)}" y="${yBase - 4}" width="${barW}" height="4" rx="2" fill="var(--line)"/>
+        <text x="${cx.toFixed(1)}" y="${yBase - 10}" text-anchor="middle" fill="var(--muted)" font-size="11">—</text>
+        <text x="${cx.toFixed(1)}" y="${yBase + 15}" text-anchor="middle" fill="var(--muted)" font-size="11">${esc(lbl)}</text>
+        <text x="${cx.toFixed(1)}" y="${yBase + 30}" text-anchor="middle" fill="var(--muted)" font-size="10">none</text>
+      `;
+    }
+    const pts = stepPoints(v);
+    const bh = Math.max(5, (v / maxVal) * plotH);
+    const by = yBase - bh;
+    const fill = pts >= 0 ? 'var(--green-2)' : 'var(--orange)';
+    const ptsColor = pts >= 0 ? 'var(--green)' : 'var(--neg)';
+    return `
+      <rect x="${x.toFixed(1)}" y="${by.toFixed(1)}" width="${barW}" height="${bh.toFixed(1)}" rx="6" fill="${fill}"><title>Week of ${esc(lbl)}: ${nf(v)} steps (${sgn(pts)} pts)</title></rect>
+      <text x="${cx.toFixed(1)}" y="${(by - 6).toFixed(1)}" text-anchor="middle" fill="var(--ink)" font-size="11" font-weight="700">${fmtK(v)}</text>
+      <text x="${cx.toFixed(1)}" y="${yBase + 15}" text-anchor="middle" fill="var(--muted)" font-size="11">${esc(lbl)}</text>
+      <text x="${cx.toFixed(1)}" y="${yBase + 30}" text-anchor="middle" fill="${ptsColor}" font-size="10" font-weight="700">${sgn(pts)} pts</text>
+    `;
+  }).join('');
+
+  return `<div class="card" data-testid="member-steps-bar">
+    <div class="weekhead"><h2 style="margin:0">Weekly steps over time</h2><span class="muted">${weeks.length} ${weeks.length === 1 ? 'week' : 'weeks'}</span></div>
+    <div class="chart-scroll"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="bar-svg" style="min-width:${W}px" role="img" aria-label="Weekly steps bar chart">${refs}${bars}</svg></div>
+    <div class="chart-key">
+      <span><i class="swatch" style="background:var(--green-2)"></i>${fmtK(lowGoal)}+ steps</span>
+      <span><i class="swatch" style="background:var(--orange)"></i>Under ${fmtK(lowGoal)} (${PENALTY} pts)</span>
+    </div>
+  </div>`;
+}
+
+function viewMemberDetail() {
+  const m = S.memberView;
+  const topBar = `<div class="weekhead" style="margin-bottom:var(--s3)">
+    <button class="btn alt sm" id="backBoard" data-testid="btn-back-board">← Standings</button>
+    <button class="btn alt sm" id="refreshMember" data-testid="btn-refresh-member">Refresh</button>
+  </div>`;
+  if (m.loading) {
+    return `${topBar}<div class="card"><h2>${esc(m.name)}${m.is_me ? ' (you)' : ''}</h2><div class="skel"></div><div class="skel"></div></div>`;
+  }
+  const totals = sumEntries(m.daily, m.weekly, S.challenge);
+  let daysLogged = 0;
+  for (const [day, flags] of Object.entries(m.daily || {})) {
+    if (inChallengeDay(day, S.challenge) && dailyPoints(flags) > 0) daysLogged++;
+  }
+  let totalSteps = 0;
+  for (const [ws, steps] of Object.entries(m.weekly || {})) {
+    if (steps != null && inChallengeWeek(ws, S.challenge)) totalSteps += steps;
+  }
+  const avgSteps = totals.weeks_logged ? Math.round(totalSteps / totals.weeks_logged) : 0;
+
+  return `${topBar}
+  <div class="card" data-testid="member-summary">
+    <div class="row" style="margin-bottom:var(--s3)">
+      <span class="pos-lg p${m.rank}">#${m.rank}</span>
+      <div class="grow"><h2 style="margin:0">${esc(m.name)}${m.is_me ? ' (you)' : ''}</h2><span class="muted">${esc(S.challenge.name)}</span></div>
+      <span class="tot-lg num">${totals.total}<small> pts</small></span>
+    </div>
+    <div class="stats3">
+      <div class="stat"><span class="muted">Daily</span><b class="num">${totals.daily_points} pts</b><small class="muted">${daysLogged} ${daysLogged === 1 ? 'day' : 'days'}</small></div>
+      <div class="stat"><span class="muted">Steps</span><b class="num">${sgn(totals.step_points)} pts</b><small class="muted">${totals.weeks_logged} ${totals.weeks_logged === 1 ? 'week' : 'weeks'}</small></div>
+      <div class="stat"><span class="muted">Avg / wk</span><b class="num">${totals.weeks_logged ? fmtK(avgSteps) : '—'}</b><small class="muted">${totals.weeks_logged ? nf(totalSteps) + ' total' : 'none yet'}</small></div>
+    </div>
+  </div>
+  ${renderDailyPie(m.daily)}
+  ${renderStepsBar(m.weekly)}`;
+}
+
 function viewBoard() {
+  if (S.memberView) return viewMemberDetail();
   if (!S.board) return '<div class="skel"></div><div class="skel"></div><div class="skel"></div>';
   const rows = [...S.board].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
   let rank = 0, prev = null;
   return `<div class="weekhead"><h2 style="margin:0">Standings</h2><button class="btn alt sm" id="refresh" data-testid="btn-refresh">Refresh</button></div>
   ${rows.map((r, i) => { if (r.total !== prev) rank = i + 1; prev = r.total;
-    return `<div class="rank p${rank} ${r.is_me ? 'me' : ''}" data-testid="rank-${i}"><span class="pos">${rank}</span>
+    return `<button type="button" class="rank p${rank} ${r.is_me ? 'me' : ''}" data-member="${esc(r.user_id)}" data-rank="${rank}" data-testid="rank-${i}"><span class="pos">${rank}</span>
     <div class="grow"><b>${esc(r.name)}${r.is_me ? ' (you)' : ''}</b><div class="sub num">${r.daily_points} daily · ${sgn(r.step_points)} steps · ${r.weeks_logged} wk logged</div></div>
-    <span class="tot num">${r.total}</span></div>`; }).join('')}
-  <p class="muted" style="margin-top:var(--s4)">Weeks only count once steps are entered, so a missing week never costs you -10 by itself.</p>`;
+    <span class="tot num">${r.total}</span><span class="chev" aria-hidden="true">›</span></button>`; }).join('')}
+  <p class="muted" style="margin-top:var(--s4)">Tap any player to view their daily breakdown and step history. Weeks only count once steps are entered.</p>`;
 }
 
 function viewMe() {
@@ -229,7 +416,7 @@ function viewEditModal() {
     </form></div></div>`;
 }
 
-const TABS = [['today', 'Today'], ['steps', 'Steps'], ['board', 'Board'], ['me', 'Me']];
+const TABS = [['today', 'Today'], ['steps', 'Steps'], ['board', 'Leaderboard'], ['me', 'Me']];
 function render() {
   const keep = document.activeElement?.id;
   if (S.stage === 'auth') { $app.innerHTML = viewAuth(); bindAuth(); return; }
@@ -244,9 +431,7 @@ function render() {
   bindApp(); if (keep) document.getElementById(keep)?.focus?.();
 }
 function myTotal() {
-  const d = Object.values(S.daily).reduce((a, f) => a + dailyPoints(f), 0);
-  const w = Object.values(S.weekly).reduce((a, v) => a + stepPoints(v), 0);
-  return d + w;
+  return sumEntries(S.daily, S.weekly, S.challenge).total;
 }
 
 // ---------- bindings ----------
@@ -287,8 +472,30 @@ function bindJoin() {
     }); };
 }
 async function loadBoard() { S.board = await store.leaderboard(); render(); }
+async function openMember(userId, rank) {
+  const row = S.board?.find(r => r.user_id === userId);
+  if (!row) return;
+  S.memberView = { user_id: userId, name: row.name, rank, is_me: row.is_me, loading: true, daily: null, weekly: null };
+  render(); window.scrollTo(0, 0);
+  try {
+    const detail = await store.getMemberDetail(userId);
+    if (S.memberView?.user_id === userId) {
+      S.memberView = { ...S.memberView, loading: false, ...detail };
+    }
+  } catch (e) {
+    S.memberView = null;
+    toast(e.message || 'Could not load player dashboard');
+  }
+  render();
+}
 function bindApp() {
-  document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); window.scrollTo(0, 0); if (S.tab === 'board') guard(loadBoard); });
+  document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+    const next = b.dataset.tab;
+    S.memberView = null;
+    S.tab = next;
+    render(); window.scrollTo(0, 0);
+    if (S.tab === 'board') guard(loadBoard);
+  });
   if (S.tab === 'today') {
     document.getElementById('prev').onclick = () => { const d = addDays(S.day, -1); if (isValidDay(d, S.challenge)) { S.day = d; render(); } };
     document.getElementById('next').onclick = () => { const d = addDays(S.day, 1); if (isValidDay(d, S.challenge)) { S.day = d; render(); } };
@@ -314,7 +521,12 @@ function bindApp() {
         await store.setWeekly(ws, n); S.weekly[ws] = n; toast('Saved: ' + sgn(stepPoints(n)) + ' pts'); }
     });
   });
-  if (S.tab === 'board') document.getElementById('refresh')?.addEventListener('click', () => guard(loadBoard));
+  if (S.tab === 'board') {
+    document.getElementById('refresh')?.addEventListener('click', () => guard(loadBoard));
+    document.getElementById('backBoard')?.addEventListener('click', () => { S.memberView = null; render(); window.scrollTo(0, 0); });
+    document.getElementById('refreshMember')?.addEventListener('click', () => { if (S.memberView) openMember(S.memberView.user_id, S.memberView.rank); });
+    document.querySelectorAll('[data-member]').forEach(b => b.onclick = () => openMember(b.dataset.member, Number(b.dataset.rank)));
+  }
   if (S.tab === 'me') {
     const save = () => { prefs.set('remind', { on: document.getElementById('remOn').checked, time: document.getElementById('remTime').value || '20:30' }); };
     document.getElementById('remOn').onchange = async e => {
@@ -329,7 +541,7 @@ function bindApp() {
       S.editModal = { step: 'edit', start, end, err: '' };
       render();
     };
-    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.challenge = null; S.editModal = null; S.daily = {}; S.weekly = {}; S.draft = {}; S.board = null; S.day = today(); S.tab = 'today'; });
+    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.challenge = null; S.editModal = null; S.memberView = null; S.daily = {}; S.weekly = {}; S.draft = {}; S.board = null; S.day = today(); S.tab = 'today'; });
   }
   if (S.editModal) {
     document.getElementById('modalBg').onclick = e => { if (e.target.id === 'modalBg') { S.editModal = null; render(); } };
@@ -362,7 +574,7 @@ function bindApp() {
           try {
             S.challenge = await store.updateChallengeDates(start, end);
             S.day = clampDay(S.day, S.challenge);
-            S.draft = {}; S.board = null; S.editModal = null;
+            S.draft = {}; S.board = null; S.memberView = null; S.editModal = null;
             toast('Challenge dates updated');
           } catch (e) {
             if (S.editModal) { S.editModal.saving = false; S.editModal.err = e.message || 'Could not update dates'; }

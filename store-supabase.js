@@ -83,5 +83,17 @@ export const store = {
     const rows = check(await sb.rpc('leaderboard', { p_challenge: cid }));
     return rows.map(r => ({ ...r, is_me: r.user_id === uid }));
   },
+  async getMemberDetail(userId) {
+    const [dRes, wRes] = await Promise.all([
+      sb.from('daily_entries').select('*').eq('challenge_id', cid).eq('user_id', userId),
+      sb.from('weekly_steps').select('*').eq('challenge_id', cid).eq('user_id', userId),
+    ]);
+    const dRows = check(dRes);
+    const wRows = check(wRes);
+    return {
+      daily: Object.fromEntries(dRows.map(r => [r.day, r])),
+      weekly: Object.fromEntries(wRows.map(r => [r.week_start, r.steps])),
+    };
+  },
   async leave() { await sb.auth.signOut(); uid = cid = null; },
 };

@@ -140,6 +140,7 @@ begin
 end $$;
 
 -- Points live here so every phone sees identical totals.
+-- Only entries within the challenge's current start_date..end_date (and full Mon-Sun weeks inside it) count.
 -- Weeks with no steps entered yet score nothing (the -10 applies once a low total is entered).
 create function leaderboard(p_challenge uuid)
 returns table (user_id uuid, name text, daily_points int, step_points int, weeks_logged int, total int)
@@ -149,12 +150,23 @@ language sql security definer stable set search_path = public as $$
          (coalesce(d.pts, 0) + coalesce(w.pts, 0))::int
   from members m
   left join (
-    select user_id, sum((workout::int * 10) + (reading::int * 5) + (water::int * 5) + (meditation::int * 5)) pts
-    from daily_entries where challenge_id = p_challenge group by user_id) d on d.user_id = m.user_id
+    select d.user_id, sum((d.workout::int * 10) + (d.reading::int * 5) + (d.water::int * 5) + (d.meditation::int * 5)) pts
+    from daily_entries d
+    join challenges c on c.id = d.challenge_id
+    where d.challenge_id = p_challenge
+      and d.day >= c.start_date
+      and (c.end_date is null or d.day <= c.end_date)
+    group by d.user_id) d on d.user_id = m.user_id
   left join (
-    select user_id, count(*) n, sum(case when steps >= 70000 then 20 when steps >= 63000 then 18
-                                         when steps >= 56000 then 16 when steps >= 49000 then 14 else -10 end) pts
-    from weekly_steps where challenge_id = p_challenge group by user_id) w on w.user_id = m.user_id
+    select w.user_id, count(*) n, sum(case when w.steps >= 70000 then 20 when w.steps >= 63000 then 18
+                                           when w.steps >= 56000 then 16 when w.steps >= 49000 then 14 else -10 end) pts
+    from weekly_steps w
+    join challenges c on c.id = w.challenge_id
+    where w.challenge_id = p_challenge
+      and extract(isodow from w.week_start) = 1
+      and w.week_start >= c.start_date
+      and (c.end_date is null or (w.week_start + 6) <= c.end_date)
+    group by w.user_id) w on w.user_id = m.user_id
   where m.challenge_id = p_challenge and is_member(p_challenge)
   order by 6 desc, m.name;
 $$;

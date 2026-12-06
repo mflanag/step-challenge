@@ -1,5 +1,5 @@
 // Demo store: everything lives on this device, with a few sample friends so the leaderboard has life.
-import { dailyPoints, stepPoints, today, addDays, weekStart, isValidDay, isValidWeek, challengeWeeks } from './scoring.js';
+import { today, addDays, weekStart, isValidDay, isValidWeek, challengeWeeks, sumEntries } from './scoring.js';
 
 let mem = null;
 const KEY = 'step-challenge-demo-v1';
@@ -72,11 +72,14 @@ export const store = {
   async leaderboard() {
     const s = read();
     return Object.entries(s.people).map(([id, p]) => {
-      const dp = Object.values(p.daily).reduce((a, f) => a + dailyPoints(f), 0);
-      const ws = Object.values(p.weekly);
-      const sp = ws.reduce((a, v) => a + stepPoints(v), 0);
-      return { user_id: id, name: p.name, daily_points: dp, step_points: sp, weeks_logged: ws.length, total: dp + sp, is_me: id === 'me' };
+      const totals = sumEntries(p.daily, p.weekly, s.challenge);
+      return { user_id: id, name: p.name, ...totals, is_me: id === 'me' };
     });
+  },
+  async getMemberDetail(userId) {
+    const p = read()?.people?.[userId];
+    if (!p) throw new Error('Member not found');
+    return { daily: { ...p.daily }, weekly: { ...p.weekly } };
   },
   async leave() { write(null); mem = null; try { localStorage.removeItem(KEY); } catch {} },
 };
