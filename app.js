@@ -732,7 +732,7 @@ function render() {
   const sub = S.challenge.name;
   $app.innerHTML = `${live ? '' : '<div class="demo">Demo mode: data stays on this device and the other players are samples.</div>'}
   <header class="top"><div><h1>${{ today: 'Daily challenges', steps: 'Weekly steps', board: 'Leaderboard', me: 'Profile' }[S.tab]}</h1><small>${esc(sub)}</small></div>
-  <span class="pill num" data-testid="my-total">${myTotal()} pts</span></header>
+  <button type="button" class="pill num" id="myTotalBtn" aria-label="View your leaderboard breakdown" data-testid="my-total">${myTotal()} pts</button></header>
   <main>${body}</main>
   <nav class="tabs" aria-label="Main">${TABS.map(([k, l]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''} data-testid="tab-${k}">${ICON[k === 'me' ? 'me' : k]}${l}</button>`).join('')}</nav>${viewEditModal()}${viewChalModal()}`;
   bindApp(); if (keep) document.getElementById(keep)?.focus?.();
@@ -805,7 +805,36 @@ async function openMember(userId, rank) {
   }
   render();
 }
+let myDetailSeq = 0;
+async function openMyDetails() {
+  const keepScope = S.memberView?.is_me
+    ? { dailyScope: S.memberView.dailyScope, dailyMonth: S.memberView.dailyMonth, dailyWeek: S.memberView.dailyWeek }
+    : { dailyScope: 'all', dailyMonth: null, dailyWeek: null };
+  const token = ++myDetailSeq;
+  S.tab = 'board';
+  S.memberView = { user_id: S.memberView?.is_me ? S.memberView.user_id : null, name: S.user || 'You', rank: null, is_me: true, loading: true, daily: null, weekly: null, ...keepScope };
+  render(); window.scrollTo(0, 0);
+  try {
+    [S.board, S.history] = await Promise.all([store.leaderboard(), store.getChallengeHistory()]);
+    if (token !== myDetailSeq || S.tab !== 'board' || !S.memberView?.is_me) {
+      if (S.tab === 'board' && !S.memberView) render();
+      return;
+    }
+    const rows = [...S.board].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+    let rank = 0, prev = null, myRow = null, myRank = 1;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].total !== prev) rank = i + 1;
+      prev = rows[i].total;
+      if (rows[i].is_me) { myRow = rows[i]; myRank = rank; break; }
+    }
+    if (!myRow) { S.memberView = null; render(); return; }
+    await openMember(myRow.user_id, myRank);
+  } catch (e) {
+    if (token === myDetailSeq) { S.memberView = null; toast(e.message || 'Could not load player dashboard'); render(); }
+  }
+}
 function bindApp() {
+  document.getElementById('myTotalBtn')?.addEventListener('click', () => openMyDetails());
   document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
     const next = b.dataset.tab;
     S.memberView = null;

@@ -11,7 +11,9 @@ body{min-height:100dvh}
 header.top{padding:calc(env(safe-area-inset-top) + 14px) var(--s4) var(--s3);display:flex;align-items:center;justify-content:space-between;background:var(--green);color:#fefce8}
 header.top h1{font-size:18px;margin:0;font-weight:700;letter-spacing:-.01em}
 header.top small{opacity:.75;font-size:12px;display:block;font-weight:500}
-.pill{background:rgba(255,255,255,.14);padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700}
+.pill{background:rgba(255,255,255,.14);color:inherit;border:0;font:inherit;padding:6px 12px;border-radius:99px;font-size:12px;font-weight:700;cursor:pointer;transition:background .15s}
+.pill:hover{background:rgba(255,255,255,.24)}
+.pill:active{background:rgba(255,255,255,.3)}
 main{flex:1;padding:var(--s4);padding-bottom:calc(88px + env(safe-area-inset-bottom))}
 nav.tabs{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:520px;display:grid;grid-template-columns:repeat(4,1fr);background:var(--surface);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 nav.tabs button{background:none;border:0;padding:10px 2px 9px;font:inherit;font-size:11px;line-height:1.15;font-weight:500;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;min-height:56px;text-align:center}
