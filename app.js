@@ -732,7 +732,7 @@ function render() {
   const sub = S.challenge.name;
   $app.innerHTML = `${live ? '' : '<div class="demo">Demo mode: data stays on this device and the other players are samples.</div>'}
   <header class="top"><div><h1>${{ today: 'Daily challenges', steps: 'Weekly steps', board: 'Leaderboard', me: 'Profile' }[S.tab]}</h1><small>${esc(sub)}</small></div>
-  <button type="button" class="pill num" id="myTotalBtn" aria-label="View your leaderboard breakdown" data-testid="my-total">${myTotal()} pts</button></header>
+  <button type="button" class="pill num" id="myTotalBtn" aria-label="View your leaderboard breakdown" data-testid="my-total">${myTotal()} pts <span aria-hidden="true">›</span></button></header>
   <main>${body}</main>
   <nav class="tabs" aria-label="Main">${TABS.map(([k, l]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''} data-testid="tab-${k}">${ICON[k === 'me' ? 'me' : k]}${l}</button>`).join('')}</nav>${viewEditModal()}${viewChalModal()}`;
   bindApp(); if (keep) document.getElementById(keep)?.focus?.();
@@ -834,7 +834,8 @@ async function openMyDetails() {
   }
 }
 function bindApp() {
-  document.getElementById('myTotalBtn')?.addEventListener('click', () => openMyDetails());
+  const myTotalBtn = document.getElementById('myTotalBtn');
+  if (myTotalBtn) myTotalBtn.onclick = () => openMyDetails();
   document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
     const next = b.dataset.tab;
     S.memberView = null;
@@ -1146,5 +1147,5 @@ document.addEventListener('visibilitychange', () => {
   }).catch(() => {});
 });
 
-if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch {} }
+if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {}); } catch {} }
 boot();
