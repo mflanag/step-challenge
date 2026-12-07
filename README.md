@@ -31,7 +31,11 @@ Defined in `scoring.js` (client) and the `leaderboard()` function in `schema.sql
    - **Variables** tab:
      - `SUPABASE_URL`: your Supabase Project URL
      - `APP_URL` *(optional)*: your GitHub Pages URL (defaults to `https://mflanag.github.io/step-challenge/`)
-4. `.github/workflows/send-reminders.yml` runs hourly (and can be triggered manually via **Actions > Send Email Reminders > Run workflow**). Users toggle daily and weekly email reminders in the **Me** tab.
+4. Schedule hourly runs from Supabase (GitHub Actions' built-in `schedule` trigger delays and drops hourly runs):
+   - In GitHub (**Settings > Developer settings > Personal access tokens > Fine-grained tokens**), create a token scoped only to `step-challenge` with **Actions: Read and write**.
+   - In Supabase (**Integrations > Vault**), add a secret named `github_reminders_token` with that token value.
+   - Run `supabase/setup-reminder-cron.sql` in Supabase > SQL Editor to schedule hourly `workflow_dispatch` triggers via `pg_cron` + `pg_net`.
+   - You can still trigger a run manually anytime via **Actions > Send Email Reminders > Run workflow**. Users toggle daily and weekly email reminders in the **Me** tab.
 
 ## Invite-only
 Run `supabase/invite-only.sql`. Your first account signs up with the founder code, then creates the challenge. From the Me tab, copy the invite link and send it to friends; the link opens the sign-up screen with the code filled in. Existing accounts just sign in. Open invite links in Safari, then add to Home Screen and sign in once inside the installed app.

@@ -1,9 +1,14 @@
 name: Send Email Reminders
 
+# Triggered hourly by Supabase pg_cron via workflow_dispatch
+# (see supabase/setup-reminder-cron.sql) because GitHub Actions'
+# native schedule trigger delays and drops top-of-the-hour runs.
 on:
-  schedule:
-    - cron: '0 * * * *'
   workflow_dispatch:
+
+concurrency:
+  group: send-reminders
+  cancel-in-progress: false
 
 jobs:
   send-reminders:
