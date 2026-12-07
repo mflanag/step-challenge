@@ -77,7 +77,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid 
 label{display:block;font-size:13px;font-weight:700;margin:var(--s3) 0 var(--s1);color:var(--muted)}
 .btn{font:inherit;font-weight:700;border:0;border-radius:12px;padding:13px var(--s4);background:var(--green);color:#fefce8;cursor:pointer;min-height:48px;width:100%;margin-top:var(--s3)}
 .btn.alt{background:transparent;color:var(--green);border:1.5px solid var(--green)}
-.btn.sm{width:auto;min-height:44px;margin:0;padding:10px 16px}
+.btn.sm{width:auto;min-height:44px;margin:0;padding:10px 16px;white-space:nowrap;flex:none}
 .btn.danger{background:transparent;color:var(--neg);border:1.5px solid var(--neg)}
 .btn.danger-solid{background:var(--neg);color:#fff}
 .err{color:var(--neg);font-size:14px;margin-top:var(--s2)}

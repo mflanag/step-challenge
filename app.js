@@ -27,7 +27,7 @@ const ICON = {
   me: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6 8-6s8 2 8 6"/></svg>',
 };
 
-const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', createStart: today(), createEnd: addDays(today(), 27), editModal: null, chalModal: null, memberView: null, prevWeeksOpen: null, draft: {}, tab: 'today', day: today(), user: null, email: '', challenge: null, challenges: [], daily: {}, weekly: {}, reminders: defaultReminders(), board: null, history: null, focusUser: null, mode: 'join', err: '', loading: false };
+const S = { invite: (new URLSearchParams(location.search).get('invite') || '').trim().toUpperCase(), authMode: null, pendingName: '', createStart: today(), createEnd: addDays(today(), 27), editModal: null, chalModal: null, memberView: null, prevWeeksOpen: null, draft: {}, stepDraft: {}, tab: 'today', day: today(), user: null, email: '', challenge: null, challenges: [], daily: {}, weekly: {}, reminders: defaultReminders(), board: null, history: null, focusUser: null, mode: 'join', err: '', loading: false };
 
 function toast(msg) {
   document.querySelector('.toast')?.remove();
@@ -182,6 +182,15 @@ function viewToday() {
     }).join('')}</div></div>`;
 }
 
+function stepBtnState(ws, raw) {
+  const saved = S.weekly[ws];
+  const has = saved != null;
+  const trimmed = String(raw ?? '').trim();
+  if (!has) return ['Submit', ''];
+  if (trimmed !== String(saved)) return ['Update', ''];
+  return ['Submitted ✓', 'disabled'];
+}
+
 function viewSteps() {
   const now = today();
   const cur = weekStart(now);
@@ -190,13 +199,15 @@ function viewSteps() {
   const lowMin = TIERS[TIERS.length - 1].min;
   const renderWeekCard = ws => {
     const v = S.weekly[ws]; const has = v != null; const p = has ? stepPoints(v) : null;
+    const raw = S.stepDraft[ws] !== undefined ? S.stepDraft[ws] : (has ? String(v) : '');
+    const btn = stepBtnState(ws, raw);
     const end = addDays(ws, 6); const fm = x => parse(x).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     const nt = has ? nextTier(v) : null;
     return `<div class="card" data-week="${ws}"><div class="weekhead"><b>${ws === cur ? 'This week' : fm(ws) + ' – ' + fm(end)}</b>
       <span class="badge ${!has ? 'none' : p < 0 ? 'neg' : ''}" data-testid="steps-badge-${ws}">${has ? sgn(p) + ' pts' : 'Not entered'}</span></div>
       ${ws === cur ? `<div class="muted" style="margin-bottom:8px">${fm(ws)} – ${fm(end)}</div>` : ''}
-      <div class="row"><input type="number" inputmode="numeric" min="0" max="${MAX_WEEKLY_STEPS}" step="1" placeholder="Weekly total" value="${has ? v : ''}" aria-label="Steps for week of ${fm(ws)}" data-testid="steps-${ws}">
-      <button class="btn sm" data-save="${ws}">Save</button></div>
+      <div class="row"><input type="number" inputmode="numeric" min="0" max="${MAX_WEEKLY_STEPS}" step="1" placeholder="Weekly total" value="${esc(raw)}" aria-label="Steps for week of ${fm(ws)}" data-testid="steps-${ws}">
+      <button class="btn sm" data-save="${ws}" ${btn[1]} style="${btn[1] ? 'opacity:.6' : ''}">${btn[0]}</button></div>
       ${has ? `<div class="bar ${p < 0 ? 'low' : ''}" style="margin-top:12px"><i style="width:${Math.min(100, v * 100 / topMin)}%"></i></div>
       <div class="muted" style="margin-top:6px">${nt ? `${nf(nt.remaining)} more steps for +${nt.pts} pts` : 'Top tier reached'}</div>` : ''}</div>`;
   };
@@ -623,7 +634,7 @@ function viewMe() {
       <div><label for="remWeeklyTime">Time</label><input type="time" id="remWeeklyTime" value="${esc(rem.weekly_time)}" data-testid="input-weekly-time"></div>
     </div>` : ''}
     <p class="muted" style="margin:12px 0 0;font-size:13px">${live
-      ? `Timezone: ${esc(tz)}. Emails are sent hourly after your chosen time and skipped if you already logged or outside the challenge dates.`
+      ? `Timezone: ${esc(tz)}. Checked on the hour — sends one reminder at the first hourly check on or after your chosen time, and skips if you've already logged or are outside the challenge dates.`
       : 'Demo mode saves reminder preferences locally; real emails are sent in live mode.'}</p></div>
   <button class="btn danger" id="leave" data-testid="btn-leave">${live ? 'Sign out' : 'Reset demo'}</button>`;
 }
@@ -835,14 +846,37 @@ function bindApp() {
       S.prevWeeksOpen = !curOpen;
       render();
     });
-    document.querySelectorAll('[data-save]').forEach(b => b.onclick = () => {
-      const ws = b.dataset.save; const raw = document.querySelector(`[data-testid="steps-${ws}"]`).value.trim();
-      guard(async () => {
-        if (!isValidWeek(ws, S.challenge)) throw new Error('You can only log full weeks within the challenge up to this week.');
-        if (raw === '') { await store.setWeekly(ws, null); delete S.weekly[ws]; toast('Cleared'); }
-        else { const n = Math.round(Number(raw)); if (!(n >= 0 && n <= MAX_WEEKLY_STEPS)) throw new Error(`Enter a step total between 0 and ${nf(MAX_WEEKLY_STEPS)}`);
-          await store.setWeekly(ws, n); S.weekly[ws] = n; toast('Saved: ' + sgn(stepPoints(n)) + ' pts'); }
-      });
+    document.querySelectorAll('[data-save]').forEach(b => {
+      const ws = b.dataset.save;
+      const inp = document.querySelector(`[data-testid="steps-${ws}"]`);
+      const syncBtn = () => {
+        const [label, dis] = stepBtnState(ws, inp.value);
+        b.textContent = label;
+        b.disabled = !!dis;
+        b.style.opacity = dis ? '.6' : '';
+      };
+      inp.oninput = () => {
+        const saved = S.weekly[ws];
+        const v = inp.value;
+        if ((saved == null && v === '') || (saved != null && v.trim() === String(saved))) delete S.stepDraft[ws];
+        else S.stepDraft[ws] = v;
+        syncBtn();
+      };
+      inp.onkeydown = e => { if (e.key === 'Enter' && !b.disabled) { e.preventDefault(); b.click(); } };
+      b.onclick = () => {
+        const raw = inp.value.trim();
+        guard(async () => {
+          if (!isValidWeek(ws, S.challenge)) throw new Error('You can only log full weeks within the challenge up to this week.');
+          if (raw === '') {
+            if (S.weekly[ws] == null) throw new Error('Enter a weekly step total first.');
+            await store.setWeekly(ws, null); delete S.weekly[ws]; delete S.stepDraft[ws]; toast('Cleared');
+          } else {
+            const n = Math.round(Number(raw));
+            if (!(n >= 0 && n <= MAX_WEEKLY_STEPS)) throw new Error(`Enter a step total between 0 and ${nf(MAX_WEEKLY_STEPS)}`);
+            await store.setWeekly(ws, n); S.weekly[ws] = n; delete S.stepDraft[ws]; toast('Steps submitted: ' + sgn(stepPoints(n)) + ' pts');
+          }
+        });
+      };
     });
   }
   if (S.tab === 'board') {
@@ -926,12 +960,12 @@ function bindApp() {
       guard(async () => {
         const r = await store.selectChallenge(targetId);
         await applyChallengeState(r);
-        S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today();
+        S.draft = {}; S.stepDraft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today();
         await loadAll();
         toast('Switched to ' + S.challenge.name);
       });
     });
-    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.challenge = null; S.challenges = []; S.email = ''; S.reminders = defaultReminders(); S.editModal = null; S.chalModal = null; S.memberView = null; S.prevWeeksOpen = null; S.daily = {}; S.weekly = {}; S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.day = today(); S.tab = 'today'; });
+    document.getElementById('leave').onclick = () => guard(async () => { await store.leave(); S.stage = live ? 'auth' : 'join'; S.challenge = null; S.challenges = []; S.email = ''; S.reminders = defaultReminders(); S.editModal = null; S.chalModal = null; S.memberView = null; S.prevWeeksOpen = null; S.daily = {}; S.weekly = {}; S.draft = {}; S.stepDraft = {}; S.board = null; S.history = null; S.focusUser = null; S.day = today(); S.tab = 'today'; });
   }
   if (S.chalModal) {
     document.getElementById('chalModalBg').onclick = e => { if (e.target.id === 'chalModalBg' && !S.chalModal.saving) { S.chalModal = null; render(); } };
@@ -946,7 +980,7 @@ function bindApp() {
           try {
             const r = await store.leaveChallenge(oldId);
             await applyChallengeState(r);
-            S.chalModal = null; S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today();
+            S.chalModal = null; S.draft = {}; S.stepDraft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today();
             if (S.challenge) {
               await loadAll();
             } else {
@@ -976,7 +1010,7 @@ function bindApp() {
             await store.joinChallenge(code, name);
             const r = await store.listChallenges();
             await applyChallengeState(r);
-            S.chalModal = null; S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today(); S.tab = 'today';
+            S.chalModal = null; S.draft = {}; S.stepDraft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today(); S.tab = 'today';
             await loadAll();
             toast('Joined ' + S.challenge.name);
           } catch (e) {
@@ -1010,7 +1044,7 @@ function bindApp() {
             await store.createChallenge(title, name, start, end);
             const r = await store.listChallenges();
             await applyChallengeState(r);
-            S.chalModal = null; S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today(); S.tab = 'me';
+            S.chalModal = null; S.draft = {}; S.stepDraft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.day = today(); S.tab = 'me';
             await loadAll();
             toast('Challenge created');
           } catch (e) {
@@ -1054,7 +1088,7 @@ function bindApp() {
             S.challenge = await store.updateChallengeDates(start, end);
             S.challenges = S.challenges.map(c => c.id === S.challenge.id ? { ...c, ...S.challenge } : c);
             S.day = clampDay(S.day, S.challenge);
-            S.draft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.editModal = null;
+            S.draft = {}; S.stepDraft = {}; S.board = null; S.history = null; S.focusUser = null; S.memberView = null; S.prevWeeksOpen = null; S.editModal = null;
             toast('Challenge dates updated');
           } catch (e) {
             if (S.editModal) { S.editModal.saving = false; S.editModal.err = e.message || 'Could not update dates'; }
